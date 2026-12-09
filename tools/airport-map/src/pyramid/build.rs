@@ -40,7 +40,7 @@ struct Options {
 
 #[derive(Serialize, Deserialize, Default)]
 struct State {
-    /// "z/x_y" -> input hash; value 0 marks an ocean tile (not stored).
+    /// "z/x_y" -> (input hash, ocean). Ocean tiles have no file.
     tiles: BTreeMap<String, (u64, bool)>,
 }
 
@@ -260,7 +260,6 @@ pub fn cmd_build(args: &[PathBuf]) -> Result<()> {
     let quads = Quads::load(&inputs.join("world-data").join("water_quads").join("water_quads.json"))?;
     let state_path = build.join("state.json");
     let mut state: State = fs::read(&state_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    // Tiles in the region.
     let region_tiles: Vec<(u32, u32)> = grid::tiles_touching(opt.region).collect();
     // Bin placements to tiles by conservative footprint (with render margin).
     let mut by_tile: HashMap<(u32, u32), Vec<&Placement>> = HashMap::new();
@@ -322,8 +321,8 @@ pub fn cmd_build(args: &[PathBuf]) -> Result<()> {
                 let ocean = out.land_px == 0 && out.pick_id.iter().all(|&v| v == 0);
                 let (mut tile_bytes, mut pick_bytes) = (0, 0);
                 if !ocean {
-                    tile_bytes = write_webp(&out_dir.join("t").join(format!("{key}.tile")), &out.rgb, TILE_PX, opt.quality).unwrap_or(0);
-                    pick_bytes = write_pick(&out_dir.join("p").join(format!("{}_{}.tpk", out.x, out.y)), &out.pick_h, &out.pick_id).unwrap_or(0);
+                    tile_bytes = write_webp(&out_dir.join("t").join(format!("{key}.tile")), &out.rgb, TILE_PX, opt.quality).expect("write tile");
+                    pick_bytes = write_pick(&out_dir.join("p").join(format!("{}_{}.tpk", out.x, out.y)), &out.pick_h, &out.pick_id).expect("write pick tile");
                 } else {
                     let _ = fs::remove_file(out_dir.join("t").join(format!("{key}.tile")));
                     let _ = fs::remove_file(out_dir.join("p").join(format!("{}_{}.tpk", out.x, out.y)));
@@ -357,13 +356,12 @@ pub fn cmd_build(args: &[PathBuf]) -> Result<()> {
     let t = Instant::now();
     let mut mip_tiles = 0usize;
     let mut mip_bytes = 0u64;
-    let lin: Vec<f32> = (0..256).map(|v| { let c = v as f32 / 255.0; if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } }).collect();
+    let lin: Vec<f32> = (0..=255u8).map(render::srgb_lin).collect();
     for z in (0..ZMAX).rev() {
-        let region = opt.region;
-        let parents: BTreeSet<(u32, u32)> = grid::tiles_touching(region).map(|(x, y)| (x >> (ZMAX - z), y >> (ZMAX - z))).collect();
+        let parents: BTreeSet<(u32, u32)> = grid::tiles_touching(opt.region).map(|(x, y)| (x >> (ZMAX - z), y >> (ZMAX - z))).collect();
         let results: Vec<(String, u64, bool, u64)> = parents.par_iter().map(|&(px, py)| {
             let key = tile_name(z, px, py);
-            let children: Vec<(u32, u32)> = vec![(px * 2, py * 2), (px * 2 + 1, py * 2), (px * 2, py * 2 + 1), (px * 2 + 1, py * 2 + 1)];
+            let children = [(px * 2, py * 2), (px * 2 + 1, py * 2), (px * 2, py * 2 + 1), (px * 2 + 1, py * 2 + 1)];
             let mut sig = format!("v{RENDER_VERSION};");
             let mut all_ocean = true;
             for &(cx, cy) in &children {
@@ -403,11 +401,8 @@ pub fn cmd_build(args: &[PathBuf]) -> Result<()> {
                     }
                 }
             }
-            let rgb: Vec<u8> = acc.iter().map(|&c| {
-                let c = c.clamp(0.0, 1.0);
-                ((if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }) * 255.0).round() as u8
-            }).collect();
-            let bytes = write_webp(&path, &rgb, TILE_PX, opt.quality).unwrap_or(0);
+            let rgb: Vec<u8> = acc.iter().map(|&c| render::lin_srgb(c)).collect();
+            let bytes = write_webp(&path, &rgb, TILE_PX, opt.quality).expect("write mip tile");
             (key, h, false, bytes)
         }).collect();
         for (key, h, o, bytes) in results {

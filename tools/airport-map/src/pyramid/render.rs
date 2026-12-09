@@ -301,12 +301,12 @@ fn rasterize(tris: &[PTri], west: f64, north: f64) -> Raster {
     r
 }
 
-fn srgb_lin(v: u8) -> f32 {
+pub fn srgb_lin(v: u8) -> f32 {
     let c = v as f32 / 255.0;
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 
-fn lin_srgb(c: f32) -> u8 {
+pub fn lin_srgb(c: f32) -> u8 {
     let c = c.clamp(0.0, 1.0);
     let v = if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
     (v * 255.0).round() as u8

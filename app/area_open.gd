@@ -525,8 +525,10 @@ class _Map extends Control:
 	var radius := 40.0            # game metres
 	var zoom := 0.25              # screen px per map px
 	var origin := Vector2.ZERO    # projected map px at the control's top-left
-	var _projection := Transform2D.IDENTITY
-	var _angled := false
+	var _projection := Transform2D(
+		Vector2(cos(deg_to_rad(HEADING)), sin(deg_to_rad(HEADING)) * PITCH_SCALE),
+		Vector2(-sin(deg_to_rad(HEADING)), cos(deg_to_rad(HEADING)) * PITCH_SCALE),
+		Vector2.ZERO)
 	var _drag := ""               # "", "place", "pan"
 	var _last := Vector2.ZERO
 	var _fly: Tween
@@ -553,7 +555,6 @@ class _Map extends Control:
 		return minf(size.x / world.size.x, size.y / world.size.y)
 
 	func fit() -> void:
-		_set_angled(true)
 		zoom = _fit_zoom()
 		_center_on(LEONIDA_BOUNDS.get_center())
 		queue_redraw()
@@ -582,14 +583,6 @@ class _Map extends Control:
 	## Screen px per game metre at the current zoom.
 	func px_per_metre() -> float:
 		return zoom * AreaIndex.MAP_AX
-
-	func _set_angled(enabled: bool) -> void:
-		_angled = enabled
-		_projection = Transform2D.IDENTITY
-		if enabled:
-			var angle := deg_to_rad(HEADING)
-			_projection.x = Vector2(cos(angle), sin(angle) * PITCH_SCALE)
-			_projection.y = Vector2(-sin(angle), cos(angle) * PITCH_SCALE)
 
 	func _center_on(game: Vector2) -> void:
 		origin = _projection * AreaIndex.game_to_map(game.x, game.y) - size * 0.5 / zoom
