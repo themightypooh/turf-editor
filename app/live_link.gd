@@ -96,8 +96,7 @@ static func console_dirs() -> Array[String]:
 	var s = RoomDoc.read_json(SETTINGS, {})
 	if typeof(s) == TYPE_DICTIONARY and str(s.get("mods_dir", "")) != "":
 		cands.append(str(s.mods_dir))
-	for h in ModInstall.discover_hosts():
-		cands.append(str(h.mods_dir))
+	cands.append_array(host_mods_dirs())
 	var out: Array[String] = []
 	var seen := {}
 	for c in cands:
@@ -107,6 +106,31 @@ static func console_dirs() -> Array[String]:
 		seen[k] = true
 		out.append(c)
 	out.sort_custom(func(a: String, b: String) -> bool: return _age(a) > _age(b))
+	return out
+
+
+## Mods folders of the hosts this machine has (Darner, LARP, Victory/MiniVI, MiniXS/MiniVI downloads),
+## whether or not ViceHook is in them yet; console_dirs keeps only the ones that have it.
+static func host_mods_dirs() -> Array[String]:
+	var out: Array[String] = []
+	var local_app := OS.get_environment("LOCALAPPDATA")
+	if local_app != "":
+		for host in ["darner", "larp", "victory"]:
+			if DirAccess.dir_exists_absolute(local_app.path_join(host)):
+				out.append(local_app.path_join(host).path_join("mods"))
+	for env in ["DARNER_HOME", "VICTORY_HOME"]:
+		var home := OS.get_environment(env)
+		if home != "":
+			out.append(home.path_join("mods"))
+	var profile := OS.get_environment("USERPROFILE")
+	if profile != "":
+		var dl := profile.path_join("Downloads")
+		var d := DirAccess.open(dl)
+		if d != null:
+			for sub in d.get_directories():
+				var low := sub.to_lower()
+				if low.begins_with("minivi-") or low.begins_with("minixs-") or low.begins_with("larp-"):
+					out.append(dl.path_join(sub).path_join("mods"))
 	return out
 
 
@@ -123,7 +147,7 @@ func _find_game() -> void:
 	var dirs := console_dirs()
 	if dirs.is_empty():
 		mods_dir = ""
-		_set_state("off", "The live link isn't installed. Use Build & install once, then start the game.")
+		_set_state("off", "No ViceHook found. Put ViceHook.dll in your game's mods folder, then start the game.")
 		return
 	if dirs[0] != mods_dir:
 		mods_dir = dirs[0]

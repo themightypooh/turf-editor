@@ -16,7 +16,7 @@ const F_ENT_ASSET := 0x1B60404D
 const F_ENTITIES := 0xCCAB9307
 const WALL_T := 0.2
 const BuildingShape := preload("res://app/shape.gd")
-## Shared with the Install dialog (ModInstall.room_status): why an unplaced building can't install.
+## Why an unplaced building is held back from Build (shown in the build checks).
 const NOT_PLACED_HINT := "The building isn't placed in the world yet, so the game would spawn it at 0, 0, 0. Set its spot in the Building tab first."
 
 

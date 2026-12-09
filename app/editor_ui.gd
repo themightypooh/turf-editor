@@ -110,7 +110,7 @@ static var pending_mode := ""
 var mode_name := "props"
 var _asset_toggle: Button
 var _inspector_title: Label
-var _pub := {}           # Build & install pane widgets
+var _pub := {}           # Build pane widgets
 
 const SNAP_SIZES := [0.05, 0.1, 0.25, 0.5, 1.0]
 const SNAP_ANGLES := [5.0, 15.0, 45.0, 90.0]
@@ -139,7 +139,6 @@ var _bbuild: Button
 var _bbuild_more: Button
 var _build_pop: PopupPanel
 var _publish_timer: Timer
-var _installed_cache := -1  # -1 unknown, 0 no, 1 yes
 
 var _prop_count: Label
 var _filter: LineEdit
@@ -244,15 +243,6 @@ var _ask_dlg: ConfirmationDialog
 var _ask_lbl: Label
 var _ask_edit: LineEdit
 var _ask_cb: Callable
-var _install_dlg: ConfirmationDialog
-var _install_list: VBoxContainer
-var _install_checks: Array = []
-var _install_assets: LineEdit
-var _install_adv: VBoxContainer
-var _install_adv_btn: Button
-var _install_warn: RichTextLabel
-var _install_browse_host: FileDialog
-var _install_browse_assets: FileDialog
 
 var _tex_eye: Texture2D
 var _tex_eye_off: Texture2D
@@ -592,7 +582,6 @@ func _build_shell() -> void:
 	_ask_dlg.get_ok_button().theme_type_variation = "Primary"
 
 	_build_prop_tool_dialogs()
-	_build_install_dialog()
 
 	_publish_timer = Timer.new()
 	_publish_timer.one_shot = true
@@ -774,13 +763,13 @@ func _build_header() -> Control:
 	gap.custom_minimum_size.x = 4
 	h.add_child(gap)
 
-	# Build & Install split button
+	# Build split button
 	var split := UITheme.row(1)
 	split.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_bbuild = UITheme.button("Build & Install", "Primary", "Save, build the mod, then install it into your game", "build")
+	_bbuild = UITheme.button("Build", "Primary", "Save, then build the mod files", "build")
 	_bbuild.custom_minimum_size.y = 32
 	_split_style(_bbuild, true)
-	_bbuild.pressed.connect(func(): _build(true))
+	_bbuild.pressed.connect(func(): _build())
 	split.add_child(_bbuild)
 	_bbuild_more = Button.new()
 	_bbuild_more.theme_type_variation = "Primary"
@@ -2203,7 +2192,7 @@ func _build_help_modal() -> void:
 		["layers", "2  Floors", "+ Add floor at the left edge adds an upper floor with stairs. PgUp / PgDn switches."],
 		["library", "3  Furnish", "Drag props from the Asset Browser, or use Furnish. Raise them with ▲ ▼ in the card."],
 		["map-pin", "4  Location", "Location in the bottom bar sets where it stands in the game."],
-		["rocket", "5  Build & Install", "Top right. Ctrl+K finds any action by name."],
+		["rocket", "5  Build", "Top right. Ctrl+K finds any action by name."],
 	]
 	for k in gs.size():
 		var sc := PanelContainer.new()
@@ -2635,18 +2624,6 @@ func _on_resized() -> void:
 		_refresh_open_publish_status()
 	if _drawer_split:
 		_apply_drawer_state()
-
-
-func _is_installed() -> bool:
-	# Per room, not "the platform DLL is in any game": a fresh room must not claim it is
-	# installed just because another room's install left the shared DLL behind.
-	var dirs: Array = doc.editor_settings.get("installed_hosts", [])
-	if dirs.is_empty():
-		return false
-	for h in ModInstall.discover_hosts():
-		if dirs.has(str(h.mods_dir)) and FileAccess.file_exists(str(h.mods_dir).path_join(ModInstall.DLL_NAME)):
-			return true
-	return false
 
 
 # ================================================================ left panel: rooms & props tree
@@ -3784,29 +3761,13 @@ func _build_publish_pane() -> Control:
 	card.add_child(list)
 	v.add_child(card)
 	_pub["list"] = list
-	var go := UITheme.button("Build & install", "Primary", "Save, build the mod, then install it into your game", "rocket")
+	var go := UITheme.button("Build", "Primary", "Save, then build the mod files", "rocket")
 	go.custom_minimum_size.y = 38
 	go.pressed.connect(func():
 		if _build_pop:
 			_build_pop.hide()
-		_build(true))
+		_build())
 	v.add_child(go)
-	var r := UITheme.row(8)
-	var b1 := UITheme.button("Build only", "", "Write the mod files without installing", "build")
-	b1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b1.pressed.connect(func():
-		if _build_pop:
-			_build_pop.hide()
-		_build(false))
-	var b2 := UITheme.button("Install…", "", "Copy the last build into a game", "install")
-	b2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b2.pressed.connect(func():
-		if _build_pop:
-			_build_pop.hide()
-		_open_install_dialog())
-	r.add_child(b1)
-	r.add_child(b2)
-	v.add_child(r)
 	var r2 := UITheme.row(8)
 	var check := UITheme.button("Check building", "Small", "Run the same checks used before Build")
 	check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3895,8 +3856,6 @@ func _show_diagnostics() -> void:
 
 
 func _refresh_publish() -> void:
-	if _installed_cache < 0:
-		_installed_cache = 1 if _is_installed() else 0
 	if not _pub.has("list") or ed == null:
 		return
 	var list: VBoxContainer = _pub.list
@@ -3921,7 +3880,6 @@ func _refresh_publish() -> void:
 	var built: bool = w.get("built", false)
 	var stale: bool = w.get("stale", false)
 	rows.append(["Built", "ok" if built and not stale else ("warn" if built else "todo"), "Up to date." if built and not stale else ("Changed since the last build." if built else "Not built yet."), "", ""])
-	rows.append(["Installed", "ok" if _installed_cache == 1 else "todo", "In your game's mods folder." if _installed_cache == 1 else "Not installed in a game yet.", "", ""])
 	for row in rows:
 		var h := UITheme.row(10)
 		var icon_name: String = {"ok": "check-circle", "warn": "warn", "todo": "dot"}[row[1]]
@@ -3952,7 +3910,7 @@ func _refresh_publish() -> void:
 		list.add_child(h)
 
 
-func _build(and_install: bool) -> void:
+func _build() -> void:
 	if _bbuild.disabled:
 		return
 	_bbuild.disabled = true
@@ -3969,11 +3927,11 @@ func _build(and_install: bool) -> void:
 	_bbuild.disabled = false
 	_bbuild_more.disabled = false
 	_bbuild.text = old_text
-	_show_build_result(info, and_install)
+	_show_build_result(info)
 	_queue_publish_status()
 
 
-func _show_build_result(info: Dictionary, and_install: bool) -> void:
+func _show_build_result(info: Dictionary) -> void:
 	if info.get("blocked", false):
 		var acts := []
 		var act := str(info.get("action", ""))
@@ -3981,7 +3939,7 @@ func _show_build_result(info: Dictionary, and_install: bool) -> void:
 			acts.append(["Show checks", _show_diagnostics])
 		if str(info.get("code", "")) == "not_placed":
 			acts.append(["Set location", func(): set_mode("place")])
-			acts.append(["Build anyway", func(): _show_build_result(RoomBuild.build_info(doc, true, ed.layout_checks()), false)])
+			acts.append(["Build anyway", func(): _show_build_result(RoomBuild.build_info(doc, true, ed.layout_checks()))])
 		toast_actions("[b]%s[/b]\n%s" % [info.get("title", "Not built"), info.get("text", "")], "warn", 0, acts)
 		return
 	if not info.get("ok", false):
@@ -3994,51 +3952,14 @@ func _show_build_result(info: Dictionary, and_install: bool) -> void:
 	if out != "":
 		msg += "\n[color=#9aa1ad]%s[/color]" % out.replace("/", "\\")
 	var acts := []
-	if not and_install:
-		acts.append(["Install now", func(): _open_install_dialog()])
 	if out != "":
 		acts.append(["Show file", func(): OS.shell_show_in_file_manager(ProjectSettings.globalize_path(out))])
 	var warns: Array = info.get("warnings", [])
-	toast_actions(msg, "ok", 9000 if and_install else 12000, acts)
+	toast_actions(msg, "ok", 12000, acts)
 	var review := warns.filter(func(w): return w.get("level", "") == "warn" and w.get("code", "") != "not_placed")
 	if not review.is_empty():
 		toast_actions("%d build warning%s" % [review.size(), "" if review.size() == 1 else "s"],
 			"warn", 10000, [["Show checks", _show_diagnostics]])
-	if and_install:
-		_install_quick()
-
-
-## Build & Install after the first time: put it straight into the games that already have the mod.
-func _install_quick() -> void:
-	var dirs: Array[String] = []
-	var names: Array[String] = []
-	for h in ModInstall.discover_hosts():
-		if h.get("installed", false):
-			dirs.append(str(h.mods_dir))
-			names.append(str(h.get("name", h.label)))
-	if dirs.is_empty() or ModInstall.dll_source_path() == "":
-		_open_install_dialog()
-		return
-	var res := ModInstall.install_to(dirs, ModInstall.default_assets_dir(doc))
-	_installed_cache = -1
-	_queue_publish_status()
-	if not res.ok:
-		toast_actions("[b]Install finished with problems[/b]\n%s" % "\n".join(res.installed + res.errors), "err", 0)
-		return
-	var live := LiveLink.inst != null and LiveLink.inst.is_live()
-	toast_actions("[b]Installed[/b] into %s\n%s" % [", ".join(names),
-		"The game is running: your changes are already in it. New models show after the next game start." if live
-		else "Start the game: the editor connects by itself and keeps it up to date."], "ok", 7000,
-		[["Other games...", func(): _open_install_dialog()]])
-
-
-func _on_build_menu(id: int) -> void:
-	if id == 0:
-		_build(false)
-	elif id == 1:
-		_open_install_dialog()
-	elif id == 2:
-		_show_output()
 
 
 func _show_output() -> void:
@@ -4046,189 +3967,7 @@ func _show_output() -> void:
 	if out != "" and FileAccess.file_exists(out):
 		OS.shell_show_in_file_manager(ProjectSettings.globalize_path(out))
 	else:
-		toast("Nothing built yet. Use Build & Install first.", "warn", 3200)
-
-
-func _build_install_dialog() -> void:
-	_install_dlg = ConfirmationDialog.new()
-	_install_dlg.title = "Install into your game"
-	_install_dlg.ok_button_text = "Install"
-	_install_dlg.cancel_button_text = "Cancel"
-	_install_dlg.min_size = Vector2i(560, 0)
-	_install_dlg.max_size = Vector2i(680, 760)
-	_install_dlg.get_ok_button().theme_type_variation = "Primary"
-	_install_dlg.get_ok_button().custom_minimum_size.x = 120
-	_install_dlg.confirmed.connect(_on_install_confirmed)
-	var v := UITheme.col(12)
-	v.custom_minimum_size = Vector2(520, 0)
-	var head := UITheme.row(10)
-	head.add_child(UITheme.icon_rect("install", 22, UITheme.ACCENT_HOVER))
-	var hv := UITheme.col(2)
-	hv.add_child(UITheme.label("Install into your game", "Title"))
-	hv.add_child(UITheme.label("Copies the mod into each game you tick. Your rooms come along with it.", "Caption"))
-	head.add_child(hv)
-	v.add_child(head)
-	# This room's install status, straight under the title.
-	var st: Dictionary = ModInstall.room_status(doc)
-	if str(st.get("line", "")) != "":
-		var stl := UITheme.label(str(st.get("line")), "Caption")
-		stl.custom_minimum_size.x = 520
-		v.add_child(stl)
-	if str(st.get("warn", "")) != "":
-		var stw := UITheme.label(str(st.get("warn")), "Caption")
-		stw.add_theme_color_override("font_color", Color("f5b041"))
-		stw.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		stw.custom_minimum_size.x = 520
-		v.add_child(stw)
-	_install_warn = UITheme.note("")
-	_install_warn.custom_minimum_size.x = 520
-	_install_warn.visible = false
-	v.add_child(_install_warn)
-	v.add_child(UITheme.h2("Games found on this PC"))
-	_install_list = UITheme.col(6)
-	v.add_child(_install_list)
-	var add_btn := UITheme.button("Add a game folder…", "Small", "Pick the mods folder of LARP, Vigilante, MiniVI or VIper", "plus")
-	add_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	add_btn.pressed.connect(func():
-		if _install_browse_host == null:
-			_install_browse_host = FileDialog.new()
-			_install_browse_host.file_mode = FileDialog.FILE_MODE_OPEN_DIR
-			_install_browse_host.access = FileDialog.ACCESS_FILESYSTEM
-			_install_browse_host.use_native_dialog = true
-			_install_browse_host.title = "Pick the game's mods folder"
-			_install_browse_host.dir_selected.connect(func(d):
-				ModInstall.save_custom_target(d)
-				_refresh_install_hosts())
-			add_child(_install_browse_host)
-		_install_browse_host.popup_centered_ratio(0.6))
-	v.add_child(add_btn)
-
-	var next := PanelContainer.new()
-	next.add_theme_stylebox_override("panel", UITheme.box(Color(UITheme.INFO, 0.08), Color(UITheme.INFO, 0.25), 8, Vector4(12, 9, 12, 9)))
-	var nr := UITheme.row(10)
-	nr.add_child(UITheme.icon_rect("info", 16, UITheme.INFO))
-	var nt := UITheme.note("[b]What happens next:[/b] start the game and walk to the building's spot. The front door opens into your room. Re-install after each build.")
-	nt.custom_minimum_size.x = 520
-	nr.add_child(nt)
-	next.add_child(nr)
-	v.add_child(next)
-
-	_install_adv_btn = UITheme.button("Advanced", "Ghost", "Asset folder link", "chevron-right")
-	_install_adv_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	_install_adv_btn.add_theme_font_size_override("font_size", 12)
-	v.add_child(_install_adv_btn)
-	_install_adv = UITheme.col(6)
-	_install_adv.visible = false
-	_install_adv_btn.pressed.connect(func():
-		_install_adv.visible = not _install_adv.visible
-		_install_adv_btn.icon = Icons.tex("chevron-down" if _install_adv.visible else "chevron-right", 16, Color.WHITE)
-		_install_dlg.reset_size())
-	_install_adv_btn.icon = Icons.tex("chevron-right", 16, Color.WHITE)
-	_install_adv.add_child(UITheme.label("Assets folder, linked as mods\\assets (a junction, nothing is copied)", "Caption"))
-	var arow := UITheme.row(6)
-	_install_assets = LineEdit.new()
-	_install_assets.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_install_assets.placeholder_text = "e.g. D:\\POOH6-mods\\override"
-	arow.add_child(_install_assets)
-	var abrowse := UITheme.button("Browse…", "Small")
-	abrowse.pressed.connect(func():
-		if _install_browse_assets == null:
-			_install_browse_assets = FileDialog.new()
-			_install_browse_assets.file_mode = FileDialog.FILE_MODE_OPEN_DIR
-			_install_browse_assets.access = FileDialog.ACCESS_FILESYSTEM
-			_install_browse_assets.use_native_dialog = true
-			_install_browse_assets.title = "Pick the assets folder to link as mods\\assets"
-			_install_browse_assets.dir_selected.connect(func(d): _install_assets.text = d)
-			add_child(_install_browse_assets)
-		_install_browse_assets.popup_centered_ratio(0.6))
-	arow.add_child(abrowse)
-	_install_adv.add_child(arow)
-	v.add_child(_install_adv)
-	_install_dlg.add_child(v)
-	add_child(_install_dlg)
-
-
-func _refresh_install_hosts() -> void:
-	for c in _install_list.get_children():
-		c.queue_free()
-	_install_checks.clear()
-	var has_dll := ModInstall.dll_source_path() != ""
-	_install_warn.visible = not has_dll
-	_install_warn.text = "[color=#f5b041]The mod file (%s) wasn't found in build\\ or next to TURF.exe, so there's nothing to install yet.[/color]" % ModInstall.DLL_NAME
-	var hosts := ModInstall.discover_hosts()
-	if hosts.is_empty():
-		var none := UITheme.note("[color=#f5b041]No games found automatically. Click “Add a game folder…” and pick its mods folder.[/color]")
-		none.custom_minimum_size.x = 520
-		_install_list.add_child(none)
-		return
-	for h in hosts:
-		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel", UITheme.box(UITheme.BG2, UITheme.BORDER, 8, Vector4(10, 6, 10, 6)))
-		var r := UITheme.row(10)
-		var cb := CheckBox.new()
-		cb.button_pressed = h.get("auto_tick", true)
-		cb.tooltip_text = str(h.get("tip", ""))
-		cb.focus_mode = Control.FOCUS_NONE
-		cb.set_meta("mods_dir", h.mods_dir)
-		r.add_child(cb)
-		var tv := UITheme.col(0)
-		tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tv.add_child(UITheme.label(str(h.get("name", h.label)), "LabelStrong"))
-		var p := UITheme.label(str(h.mods_dir).replace("/", "\\"), "Caption")
-		p.add_theme_color_override("font_color", UITheme.TEXT3)
-		p.clip_text = true
-		p.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		p.tooltip_text = str(h.mods_dir)
-		p.mouse_filter = Control.MOUSE_FILTER_PASS
-		tv.add_child(p)
-		r.add_child(tv)
-		if h.get("installed", false):
-			r.add_child(UITheme.chip("Installed", UITheme.OK, Color(UITheme.OK, 0.12)))
-		elif not h.get("exists", true):
-			r.add_child(UITheme.chip("New folder", UITheme.TEXT2))
-		card.add_child(r)
-		_install_list.add_child(card)
-		_install_checks.append(cb)
-
-
-func _open_install_dialog() -> void:
-	_refresh_install_hosts()
-	_install_assets.text = ModInstall.default_assets_dir(doc)
-	var st: Dictionary = ModInstall.room_status(doc)
-	var ok_btn := _install_dlg.get_ok_button()
-	ok_btn.disabled = ModInstall.dll_source_path() == "" or not bool(st.get("can_install", false))
-	ok_btn.tooltip_text = str(st.get("reason", ""))
-	_install_dlg.reset_size()
-	_install_dlg.popup_centered()
-
-
-func _on_install_confirmed() -> void:
-	var dirs: Array[String] = []
-	var names: Array[String] = []
-	for cb in _install_checks:
-		if cb.button_pressed:
-			dirs.append(str(cb.get_meta("mods_dir")))
-	for h in ModInstall.discover_hosts():
-		if dirs.has(str(h.mods_dir)):
-			names.append(str(h.get("name", h.label)))
-	if dirs.is_empty():
-		toast("Tick at least one game to install into.", "warn", 3200)
-		return
-	var res := ModInstall.install_to(dirs, _install_assets.text.strip_edges())
-	_installed_cache = -1
-	if not res.installed.is_empty():
-		var rec: Array = doc.editor_settings.get("installed_hosts", [])
-		for d in res.installed:
-			if not rec.has(str(d)):
-				rec.append(str(d))
-		doc.editor_settings["installed_hosts"] = rec
-		doc.save_editor_settings()
-	_queue_publish_status()
-	if res.ok:
-		toast_actions("[b]Installed[/b] into %s\nStart the game and walk to the building's spot." % ", ".join(names), "ok", 9000)
-	else:
-		var msgs: Array = res.installed + res.errors
-		toast_actions("[b]Install finished with problems[/b]\n%s" % "\n".join(msgs), "err", 0)
+		toast("Nothing built yet. Use Build first.", "warn", 3200)
 
 
 func _on_files_dropped(files: PackedStringArray) -> void:
@@ -4437,7 +4176,7 @@ func _on_live_menu(id: int) -> void:
 		5:
 			toast_actions("[b]Editing live[/b]\nWith the game running, every change you make here shows up in game a moment later: " +
 				"props, the building's shape and its location. No restart.\n" +
-				"[color=#9aa1ad]A restart is needed only once after Build & install brings new models into the game " +
+				"[color=#9aa1ad]A restart is needed only once after a Build brings new models into the game " +
 				"(an imported model, or the building's wall pieces the first time).[/color]", "", 0)
 
 
@@ -6455,7 +6194,7 @@ func guide_steps() -> Array:
 		toast("Drag a prop from the Asset Browser into the view, or use Furnish in the bottom bar to fill rooms.", "", 4200)])
 	if doc.kind in ["building", "sky"]:
 		out.append(["place", "Place it in the game", RoomBuild.frame(doc).placed, false, func(): _open_building_bar("place")])
-	out.append(["build", "Build & Install", bool(_cfg_get("built", doc.work.md5_text(), false)), false, func(): _build(true)])
+	out.append(["build", "Build", bool(_cfg_get("built", doc.work.md5_text(), false)), false, func(): _build()])
 	return out
 
 
@@ -6642,7 +6381,7 @@ func _palette_commands() -> Array:
 	c.append(["Save now", "Ctrl+S", func():
 		if ed.save(true):
 			toast("Saved.", "ok", 1600)])
-	c.append(["Build & Install", "", func(): _build(true)])
+	c.append(["Build", "", func(): _build()])
 	c.append(["Build options and checks", "", open_build_popover])
 	c.append(["Show the getting-started guide", "", show_guide])
 	c.append(["Help and keyboard shortcuts", "?", func(): _toggle_help(true)])
