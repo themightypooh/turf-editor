@@ -1,0 +1,305 @@
+## One coarse island mesh with a small, asynchronous cache of nearby tiles.
+## Ground (texture + height) and roof/wall blocks stream separately: every
+## nearby tile's ground is always wanted, and only the block geometry competes
+## for the resident budget, so roads and terrain never wait on rooftops.
+extends Node3D
+
+const MeshData := preload("res://app/map3d_mesh.gd")
+const MAX_TILES := 28
+const MAX_JOBS := 4
+const RESIDENT_BUDGET := 160 * 1024 * 1024
+const STAGING_BUDGET := 80 * 1024 * 1024
+const TERRAIN_BYTES := 2300000
+## Measured on the RTX 5060 Ti: 707,863 uploaded block triangles added 48.6 MiB
+## of video memory (72 B each); decode arrays are freed after upload.
+const BLOCK_BYTES_PER_TRIANGLE := 72
+const STREAM_ZOOM := 0.7
+const UPDATE_USEC := 65000
+
+const OVERVIEW_SHADER := """
+shader_type spatial;
+render_mode specular_disabled;
+uniform sampler2D overview : source_color, filter_linear_mipmap, repeat_disable;
+uniform sampler2D resident : filter_nearest, repeat_disable;
+uniform vec2 mask_size = vec2(1.0);
+// A detailed tile hides the coarse surface, except a 2 m lip along any edge
+// whose neighbour is still coarse, which closes depth cracks at the seam.
+const float LIP = 2.0 / 256.0;
+
+bool is_resident(vec2 cell) {
+	if (cell.x < 0.0 || cell.y < 0.0 || cell.x >= mask_size.x || cell.y >= mask_size.y) {
+		return false;
+	}
+	return texture(resident, (cell + 0.5) / mask_size).r > 0.5;
+}
+
+void fragment() {
+	vec2 scaled = UV * mask_size;
+	vec2 cell = floor(scaled);
+	vec2 local = fract(scaled);
+	if (is_resident(cell)) {
+		bool lip = false;
+		if (local.x < LIP && cell.x > 0.0 && !is_resident(cell + vec2(-1.0, 0.0))) { lip = true; }
+		if (local.x > 1.0 - LIP && cell.x < mask_size.x - 1.0 && !is_resident(cell + vec2(1.0, 0.0))) { lip = true; }
+		if (local.y < LIP && cell.y > 0.0 && !is_resident(cell + vec2(0.0, -1.0))) { lip = true; }
+		if (local.y > 1.0 - LIP && cell.y < mask_size.y - 1.0 && !is_resident(cell + vec2(0.0, 1.0))) { lip = true; }
+		if (!lip) {
+			discard;
+		}
+	}
+	ALBEDO = texture(overview, UV).rgb;
+	ROUGHNESS = 1.0;
+}
+"""
+
+const PART_TERRAIN := 1
+const PART_BLOCKS := 2
+
+var _path := ""
+var _tiles := {}
+var _wanted := {}
+var _wanted_blocks := {}
+var _ordered: Array[Vector2i] = []
+var _loaded := {}
+var _blocks_loaded := {}
+var _bad := {}
+var _jobs := {}
+var _results: Array = []
+var _result_lock := Mutex.new()
+var _atlas: Image
+var _mask: ImageTexture
+var _blocks_material: Material
+var _corner := Vector2.ZERO
+var _side := 129
+var _step := 2.0
+var _tile_size := 256.0
+var _next_update := 0
+var _previous_center := Vector2.INF
+var _previous_zoom := 0.0
+var _previous_viewport := Vector2.ZERO
+var _staging_bytes := 0
+var _mask_dirty := false
+## Budget for terrain reservations plus roof/wall geometry; tests may lower it.
+var resident_budget := RESIDENT_BUDGET
+## Request-to-visible time of each tile's ground, and of its block geometry.
+var tile_latency_usec: PackedInt64Array = []
+var block_latency_usec: PackedInt64Array = []
+var measure_loads := false
+
+
+func setup(path: String, manifest: Dictionary, origin: Vector2, building_material: Material) -> bool:
+	_path = path
+	_blocks_material = building_material
+	_side = int(manifest.height_side)
+	_step = float(manifest.height_step)
+	_tile_size = float(manifest.tile_metres)
+	var b: Array = manifest.bounds
+	_corner = Vector2(float(b[0]) - origin.x, origin.y - float(b[3]))
+	for tile: Dictionary in manifest.tiles:
+		var xy := Vector2i(tile.xy[0], tile.xy[1])
+		_tiles[xy] = tile
+
+	var overview: Dictionary = manifest.overview
+	var cols := int(overview.cols)
+	var rows := int(overview.rows)
+	var heights := MeshData.read_packed(path.path_join(overview.height), cols * rows * 4).to_float32_array()
+	var arrays := MeshData.terrain(heights, cols, rows, float(overview.step))
+	var image := MeshData.webp(path.path_join(overview.ground))
+	if arrays.is_empty() or image == null:
+		return false
+	image.generate_mipmaps()
+	_atlas = Image.create_empty(int(manifest.cols), int(manifest.rows), false, Image.FORMAT_L8)
+	_mask = ImageTexture.create_from_image(_atlas)
+	var shader := Shader.new()
+	shader.code = OVERVIEW_SHADER
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	material.set_shader_parameter("overview", ImageTexture.create_from_image(image))
+	material.set_shader_parameter("resident", _mask)
+	material.set_shader_parameter("mask_size", Vector2(_atlas.get_width(), _atlas.get_height()))
+	var instance := MeshData.instance(arrays, material)
+	instance.position = Vector3(_corner.x, 0.0, _corner.y)
+	add_child(instance)
+	return true
+
+
+func update_view(center: Vector2, zoom: float, viewport_size: Vector2) -> void:
+	var now := Time.get_ticks_usec()
+	var moved := center.distance_squared_to(_previous_center) >= 24.0 * 24.0
+	var resized := viewport_size != _previous_viewport
+	var zoomed := not is_equal_approx(zoom, _previous_zoom) and (
+		absf(zoom - _previous_zoom) > 0.035 * zoom or (zoom >= STREAM_ZOOM) != (_previous_zoom >= STREAM_ZOOM))
+	if now >= _next_update and (moved or resized or zoomed):
+		_next_update = now + UPDATE_USEC
+		_previous_center = center
+		_previous_zoom = zoom
+		_previous_viewport = viewport_size
+		_prioritize(center, zoom, viewport_size)
+	_upload_one()
+	# Ground first for every nearby tile, then roofs and walls.
+	for xy in _ordered:
+		if _jobs.size() >= MAX_JOBS:
+			break
+		if not _loaded.has(xy) and not _jobs.has(xy) and not _bad.has(xy):
+			if not _start(xy, PART_TERRAIN, TERRAIN_BYTES):
+				break
+	for xy in _ordered:
+		if _jobs.size() >= MAX_JOBS:
+			break
+		if _wanted_blocks.has(xy) and _loaded.has(xy) and not _blocks_loaded.has(xy) \
+				and not _jobs.has(xy) and not _bad.has(xy):
+			if not _start(xy, PART_BLOCKS, _block_bytes(xy)):
+				break
+	if _mask_dirty:
+		_mask.update(_atlas)
+		_mask_dirty = false
+
+
+func _start(xy: Vector2i, part: int, bytes: int) -> bool:
+	if not _jobs.is_empty() and _staging_bytes + bytes > STAGING_BUDGET:
+		return false
+	var id := WorkerThreadPool.add_task(_decode.bind(xy, _tiles[xy], part), false, "TURF 3D tile")
+	_jobs[xy] = [id, Time.get_ticks_usec(), bytes, part]
+	_staging_bytes += bytes
+	return true
+
+
+func _prioritize(center: Vector2, zoom: float, viewport_size: Vector2) -> void:
+	_ordered.clear()
+	if zoom >= STREAM_ZOOM:
+		var local := (center - _corner) / _tile_size
+		var radius := ceilf(viewport_size.length() / (zoom * _tile_size * 1.36)) + 1.0
+		for y in range(maxi(0, floori(local.y - radius)), mini(_atlas.get_height(), ceili(local.y + radius))):
+			for x in range(maxi(0, floori(local.x - radius)), mini(_atlas.get_width(), ceili(local.x + radius))):
+				var xy := Vector2i(x, y)
+				if _tiles.has(xy):
+					_ordered.append(xy)
+		_ordered.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+			return (Vector2(a) + Vector2(0.5, 0.5)).distance_squared_to(local) \
+				< (Vector2(b) + Vector2(0.5, 0.5)).distance_squared_to(local))
+		if _ordered.size() > MAX_TILES:
+			_ordered.resize(MAX_TILES)
+
+	# Every nearby tile keeps its ground; blocks share what is left, nearest first.
+	_wanted.clear()
+	_wanted_blocks.clear()
+	for xy in _ordered:
+		_wanted[xy] = true
+	var block_budget := resident_budget - TERRAIN_BYTES * _ordered.size()
+	var block_bytes := 0
+	for xy in _ordered:
+		var bytes := _block_bytes(xy)
+		if bytes == 0 or block_bytes + bytes > block_budget:
+			continue
+		_wanted_blocks[xy] = true
+		block_bytes += bytes
+
+	for xy in _blocks_loaded.keys():
+		if not _wanted_blocks.has(xy):
+			_blocks_loaded[xy].queue_free()
+			_blocks_loaded.erase(xy)
+	for xy in _loaded.keys():
+		if _wanted.has(xy):
+			continue
+		_loaded[xy].queue_free()
+		_loaded.erase(xy)
+		_blocks_loaded.erase(xy)
+		_atlas.set_pixel(xy.x, xy.y, Color.BLACK)
+		_mask_dirty = true
+
+
+func _block_bytes(xy: Vector2i) -> int:
+	var tile: Dictionary = _tiles[xy]
+	if String(tile.blocks).is_empty():
+		return 0
+	return BLOCK_BYTES_PER_TRIANGLE * (int(tile.roof_triangles) + int(tile.wall_triangles))
+
+
+func _decode(xy: Vector2i, tile: Dictionary, part: int) -> void:
+	var valid := true
+	var image: Image = null
+	var terrain := []
+	var blocks := []
+	if part & PART_TERRAIN:
+		var heights := MeshData.read_packed(_path.path_join(tile.height), 4 * _side * _side).to_float32_array()
+		image = MeshData.webp(_path.path_join(tile.ground))
+		if image != null:
+			image.generate_mipmaps()
+		terrain = MeshData.terrain(heights, _side, _side, _step)
+		valid = image != null and not terrain.is_empty()
+	if part & PART_BLOCKS:
+		var block_triangles := int(tile.roof_triangles) + int(tile.wall_triangles)
+		var raw := MeshData.read_packed(_path.path_join(tile.blocks), block_triangles * 48)
+		blocks = MeshData.blocks(raw)
+		valid = valid and (block_triangles == 0 or not blocks.is_empty())
+
+	_result_lock.lock()
+	_results.append([xy, part, valid, image, terrain, blocks])
+	_result_lock.unlock()
+
+
+func _upload_one() -> void:
+	_result_lock.lock()
+	var result: Array = [] if _results.is_empty() else _results.pop_front()
+	_result_lock.unlock()
+	if result.is_empty():
+		return
+	var xy: Vector2i = result[0]
+	var part: int = result[1]
+	var job: Array = _jobs[xy]
+	WorkerThreadPool.wait_for_task_completion(int(job[0]))
+	_jobs.erase(xy)
+	_staging_bytes -= int(job[2])
+	if not result[2]:
+		_bad[xy] = true
+		push_warning("Could not stream 3D tile %s; using the coarse surface" % str(xy))
+		return
+	var elapsed := Time.get_ticks_usec() - int(job[1])
+	if part & PART_TERRAIN:
+		if not _wanted.has(xy) or _loaded.has(xy):
+			return
+		var node := Node3D.new()
+		var at := _corner + Vector2(xy) * _tile_size
+		node.position = Vector3(at.x, 0.0, at.y)
+		node.add_child(MeshData.instance(result[4], MeshData.material(result[3])))
+		add_child(node)
+		_loaded[xy] = node
+		_atlas.set_pixel(xy.x, xy.y, Color.WHITE)
+		_mask_dirty = true
+		if measure_loads:
+			tile_latency_usec.append(elapsed)
+	if part & PART_BLOCKS:
+		if not _wanted_blocks.has(xy) or not _loaded.has(xy) or _blocks_loaded.has(xy):
+			return
+		var blocks := MeshData.instance(result[5], _blocks_material)
+		_loaded[xy].add_child(blocks)
+		_blocks_loaded[xy] = blocks
+		if measure_loads:
+			block_latency_usec.append(elapsed)
+
+
+## Ground tiles wanted, ground tiles resident, block sets wanted, block sets resident.
+func residency() -> Array:
+	var resident := 0
+	for xy in _wanted:
+		resident += int(_loaded.has(xy))
+	var blocks := 0
+	for xy in _wanted_blocks:
+		blocks += int(_blocks_loaded.has(xy))
+	return [_wanted.size(), resident, _wanted_blocks.size(), blocks]
+
+
+func resident_triangles() -> Array:
+	var terrain := _loaded.size() * 2 * (_side - 1) * (_side - 1)
+	var roofs := 0
+	var walls := 0
+	for xy in _blocks_loaded:
+		roofs += int(_tiles[xy].roof_triangles)
+		walls += int(_tiles[xy].wall_triangles)
+	return [terrain, roofs, walls]
+
+
+func _exit_tree() -> void:
+	for job: Array in _jobs.values():
+		WorkerThreadPool.wait_for_task_completion(int(job[0]))
+	_jobs.clear()

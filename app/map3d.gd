@@ -1,17 +1,21 @@
-## Standalone airport preview. Attach under a Viewport without the editor.
+## Standalone 3D map. Attach under a Viewport without the editor.
 extends Node3D
 
 const ROOT := "res://map3d"
-const MIN_ZOOM := 0.25
+const TileStream := preload("res://app/map3d_stream.gd")
 const MAX_ZOOM := 8.0
 
+var min_zoom := 0.25
+var island := false
 var interactive := true
 var ready_to_view := false
 var terrain_triangles := 0
 var roof_triangles := 0
 var wall_triangles := 0
 
+var _stream: Node3D
 var _camera := Camera3D.new()
+var _viewport_size := Vector2.ZERO
 var _origin := Vector2.ZERO   # game metres, north positive
 var _default_heading := -23.0
 var _pitch := 0.68
@@ -24,39 +28,29 @@ var _next_center := Vector2.ZERO
 
 
 func _ready() -> void:
-	var manifest = JSON.parse_string(FileAccess.get_file_as_string(ROOT.path_join("manifest.json")))
-	if not manifest is Dictionary or int(manifest.get("version", -1)) != 1:
-		push_error("Build the airport map3d assets first.")
+	var manifest = JSON.parse_string(FileAccess.get_file_as_string((ROOT + "/island" if island else ROOT).path_join("manifest.json")))
+	if not manifest is Dictionary or int(manifest.get("version", -1)) != (2 if island else 1):
+		push_error("Build the selected map3d assets first.")
 		return
 	var bounds: Array = manifest.bounds
 	_origin = Vector2((bounds[0] + bounds[2]) * 0.5, (bounds[1] + bounds[3]) * 0.5)
 	_pitch = float(manifest.pitch_scale)
 	_default_heading = float(manifest.heading_deg)
 
-	var side := int(manifest.height_side)
-	var step := float(manifest.height_step)
-	var tiles: Array = manifest.tiles
-	var height_grid := {}
-	for tile in tiles:
-		var height_bytes := _read_packed(tile.height, 4 * side * side)
-		if height_bytes.size() != 4 * side * side:
-			return
-		var corner := _tile_corner(tile)
-		var start := Vector2i((corner / step).round())
-		for y in side:
-			for x in side:
-				height_grid[start + Vector2i(x, y)] = height_bytes.decode_float(4 * (y * side + x))
-
 	var blocks_material := StandardMaterial3D.new()
 	blocks_material.vertex_color_use_as_albedo = true
 	blocks_material.vertex_color_is_srgb = true
 	blocks_material.roughness = 1.0
 	blocks_material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-	for tile in tiles:
-		if not _add_ground(tile, height_grid, side, step):
+	if island:
+		min_zoom = 0.018
+		_stream = TileStream.new()
+		add_child(_stream)
+		if not _stream.setup(ROOT.path_join("island"), manifest, _origin, blocks_material):
+			push_error("Could not load the 3D island overview.")
 			return
-		if not _add_blocks(tile, blocks_material):
-			return
+	elif not _load_airport(manifest, blocks_material):
+		return
 
 	_add_lighting(manifest)
 	_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -65,13 +59,36 @@ func _ready() -> void:
 	add_child(_camera)
 	_camera.make_current()
 	ready_to_view = true
-	show_view(_default_heading, 2.0)
+	show_view(_default_heading, 0.043 if island else 2.0)
+
+
+func _load_airport(manifest: Dictionary, blocks_material: StandardMaterial3D) -> bool:
+	var side := int(manifest.height_side)
+	var step := float(manifest.height_step)
+	var tiles: Array = manifest.tiles
+	var height_grid := {}
+	for tile in tiles:
+		var height_bytes := _read_packed(tile.height, 4 * side * side)
+		if height_bytes.size() != 4 * side * side:
+			return false
+		var corner := _tile_corner(tile)
+		var start := Vector2i((corner / step).round())
+		for y in side:
+			for x in side:
+				height_grid[start + Vector2i(x, y)] = height_bytes.decode_float(4 * (y * side + x))
+
+	for tile in tiles:
+		if not _add_ground(tile, height_grid, side, step):
+			return false
+		if not _add_blocks(tile, blocks_material):
+			return false
+	return true
 
 
 func show_view(heading: float, zoom: float, game_center := Vector2.INF) -> void:
 	_heading = deg_to_rad(heading)
 	_next_heading = _heading
-	_zoom = clampf(zoom, MIN_ZOOM, MAX_ZOOM)
+	_zoom = clampf(zoom, min_zoom, MAX_ZOOM)
 	_next_zoom = _zoom
 	var location := _origin if game_center == Vector2.INF else game_center
 	_center = Vector2(location.x - _origin.x, _origin.y - location.y)
@@ -85,11 +102,18 @@ func _process(delta: float) -> void:
 	if interactive:
 		var turn := float(Input.is_physical_key_pressed(KEY_E)) - float(Input.is_physical_key_pressed(KEY_Q))
 		_next_heading += turn * 1.9 * delta
-	var blend := 1.0 - exp(-13.0 * delta)
-	_heading = lerpf(_heading, _next_heading, blend)
-	_zoom = lerpf(_zoom, _next_zoom, blend)
-	_center = _center.lerp(_next_center, blend)
-	_update_camera()
+	var view_size := get_viewport().get_visible_rect().size
+	var changing := absf(_heading - _next_heading) > 0.0001 or absf(_zoom - _next_zoom) > 0.0001
+	changing = changing or _center.distance_squared_to(_next_center) > 0.0001
+	if changing:
+		var blend := 1.0 - exp(-13.0 * delta)
+		_heading = lerpf(_heading, _next_heading, blend)
+		_zoom = lerpf(_zoom, _next_zoom, blend)
+		_center = _center.lerp(_next_center, blend)
+	if changing or view_size != _viewport_size:
+		_update_camera()
+	if _stream != null:
+		_stream.update_view(_center, _zoom, view_size)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -105,7 +129,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			var factor := 1.2 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.2
 			var cursor: Vector2 = event.position - get_viewport().get_visible_rect().size * 0.5
 			var before := _plane_offset(cursor, _next_zoom)
-			_next_zoom = clampf(_next_zoom * factor, MIN_ZOOM, MAX_ZOOM)
+			_next_zoom = clampf(_next_zoom * factor, min_zoom, MAX_ZOOM)
 			_next_center += before - _plane_offset(cursor, _next_zoom)
 
 
@@ -114,12 +138,17 @@ func _plane_offset(screen_delta: Vector2, zoom: float) -> Vector2:
 
 
 func _update_camera() -> void:
+	_viewport_size = get_viewport().get_visible_rect().size
 	var horizontal := sqrt(1.0 - _pitch * _pitch)
 	var back := Vector3(sin(_heading) * horizontal, _pitch, cos(_heading) * horizontal)
 	var target := Vector3(_center.x, 0.0, _center.y)
-	_camera.position = target + back * 700.0
+	var distance := 700.0
+	if island:
+		distance = maxf(distance, _viewport_size.length() / _zoom * 0.6)
+		_camera.far = maxf(1750.0, distance * 2.0)
+	_camera.position = target + back * distance
 	_camera.look_at(target, Vector3.UP)
-	_camera.size = maxf(1.0, get_viewport().get_visible_rect().size.y) / _zoom
+	_camera.size = maxf(1.0, _viewport_size.y) / _zoom
 
 
 func _tile_corner(tile: Dictionary) -> Vector2:
