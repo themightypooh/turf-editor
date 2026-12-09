@@ -470,16 +470,16 @@ class _Map extends Control:
 		if _detail_opacity() < 0.65:
 			return game
 		if AIRPORT_BOUNDS.has_point(game):
-			return _pick_detail(game, AIRPORT_BOUNDS, _height_image)
+			return _pick_detail(game, AIRPORT_BOUNDS, _height_image, 8.0)
 		if SEASHELL_BOUNDS.has_point(game):
-			return _pick_detail(game, SEASHELL_BOUNDS, _seashell_heights)
+			return _pick_detail(game, SEASHELL_BOUNDS, _seashell_heights, 4.0)
 		return game
 
-	func _pick_detail(game: Vector2, bounds: Rect2, heights: Image) -> Vector2:
+	func _pick_detail(game: Vector2, bounds: Rect2, heights: Image, codes_per_metre: float) -> Vector2:
 		var uv := (game - bounds.position) / bounds.size
 		var pixel := Vector2i(Vector2(uv.x, 1.0 - uv.y) * Vector2(heights.get_size()))
 		pixel = pixel.clamp(Vector2i.ZERO, heights.get_size() - Vector2i.ONE)
-		var height := heights.get_pixelv(pixel).r * 255.0 / 8.0
+		var height := heights.get_pixelv(pixel).r * 255.0 / codes_per_metre
 		return game - AIRPORT_ROOF_SHIFT * height
 
 	func _detail_opacity() -> float:

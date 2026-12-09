@@ -6,6 +6,8 @@
 //! and select --kind rageobj --rtype dr,ft --lod 0, with a scratch output root.
 
 mod overview;
+mod source_layers;
+mod structures;
 mod terrain_art;
 mod terrain_tile;
 mod world_terrain;
@@ -112,6 +114,7 @@ struct View {
 struct Face {
     points: [Point; 3],
     elevation: f64,
+    base: f64,
     swatch: Rgb<u8>,
 }
 
@@ -125,7 +128,7 @@ struct AirportPlacements {
 #[derive(Default)]
 struct Tile {
     ground: Vec<Face>,
-    roofs: BTreeMap<u32, Vec<Face>>,
+    roofs: Vec<Face>,
 }
 
 fn invalid(message: impl Into<String>) -> std::io::Error {
@@ -201,20 +204,12 @@ fn load_tile(cache: &Path, roots: &[PathBuf]) -> Result<Tile> {
             let centre = std::array::from_fn::<_, 3, _>(|i| (a[i] + b[i] + c[i]) / 3.0);
             let points = triangle.map(|[x, y, _]| project([x, y]));
             if is_building {
-                let length = normal.iter().map(|n| n * n).sum::<f64>().sqrt();
-                if material.alpha_mode.as_deref().unwrap_or("OPAQUE") != "OPAQUE"
-                    || length <= 0.6 || normal[2] <= length * 0.45 || centre[2] <= 6.5
-                {
-                    return;
-                }
+                let Some(light) = roof_light(normal, centre[2], material, 6.5) else { return };
                 let ground = terrain_centres.iter().min_by(|a, b| {
                     distance_xy(a, &centre).total_cmp(&distance_xy(b, &centre))
                 }).expect("terrain is present");
-                let tier = ((centre[2] - ground[2]) / TIER_METRES).round().clamp(1.0, 10.0) as u32;
-                let light = (-normal[0] * 0.28 + normal[1] * 0.40 + normal[2] * 0.68) / length;
-                let shade = (206.0 + 38.0 * light).clamp(183.0, 246.0) as u8;
-                let swatch = Rgb([shade, shade - 2, shade - 7]);
-                tile.roofs.entry(tier).or_default().push(Face { points, elevation: centre[2], swatch });
+                let swatch = roof_color(light);
+                tile.roofs.push(Face { points, elevation: centre[2], base: ground[2], swatch });
             } else if normal[2].abs() > 0.22 {
                 let shader = material.name.rsplit('_').next().unwrap_or("");
                 let swatch = match shader {
@@ -223,7 +218,7 @@ fn load_tile(cache: &Path, roots: &[PathBuf]) -> Result<Tile> {
                     "76fcff28" => Rgb([125, 151, 130]),
                     _ => CONCRETE,
                 };
-                tile.ground.push(Face { points, elevation: centre[2], swatch });
+                tile.ground.push(Face { points, elevation: centre[2], base: 0.0, swatch });
             }
         })?;
     }
@@ -232,6 +227,21 @@ fn load_tile(cache: &Path, roots: &[PathBuf]) -> Result<Tile> {
         return Err(invalid("Airport data contains no ground or roofs").into());
     }
     Ok(tile)
+}
+
+fn roof_light(normal: Position, elevation: f64, material: &Material, minimum: f64) -> Option<f64> {
+    let length = normal.iter().map(|n| n * n).sum::<f64>().sqrt();
+    if material.alpha_mode.as_deref().unwrap_or("OPAQUE") != "OPAQUE"
+        || length <= 0.6 || normal[2] <= length * 0.45 || elevation <= minimum
+    {
+        return None;
+    }
+    Some((-normal[0] * 0.28 + normal[1] * 0.40 + normal[2] * 0.68) / length)
+}
+
+fn roof_color(light: f64) -> Rgb<u8> {
+    let shade = (196.0 + 26.0 * light).clamp(168.0, 222.0) as u8;
+    Rgb([shade, shade - 2, shade - 7])
 }
 
 fn distance_xy(a: &Position, b: &Position) -> f64 {
@@ -429,109 +439,205 @@ fn paint_taxiway(image: &mut RgbImage) {
     }
 }
 
-// Binary dilation or erosion in two separable passes, using a running count.
-fn morph(mask: &GrayImage, radius: usize, dilate: bool) -> GrayImage {
-    let mut output = mask.clone();
-    for horizontal in [true, false] {
-        let input = output;
-        output = GrayImage::new(WIDTH, HEIGHT);
-        let (length, count) = if horizontal { (WIDTH, HEIGHT) } else { (HEIGHT, WIDTH) };
-        for line in 0..count {
-            let xy = |i| if horizontal { (i, line) } else { (line, i) };
-            let set = |i| {
-                let (x, y) = xy(i);
-                usize::from(input.get_pixel(x, y)[0] > 0)
-            };
-            let radius = radius as u32;
-            let mut sum: usize = (0..=radius).map(set).sum();
-            for i in 0..length {
-                let sample_count = ((i + radius).min(length - 1) - i.saturating_sub(radius) + 1) as usize;
-                if (dilate && sum > 0) || (!dilate && sum == sample_count) {
-                    let (x, y) = xy(i);
-                    output.put_pixel(x, y, Luma([255]));
-                }
-                if i >= radius {
-                    sum -= set(i - radius);
-                }
-                if i + radius + 1 < length {
-                    sum += set(i + radius + 1);
-                }
+// Per-pixel barycentric fill: calls span(y, x, z) for every covered pixel,
+// where z is interpolated across the triangle from the vertex elevations.
+pub(crate) fn fill_z(points: &[Point; 3], zs: [f64; 3], mut span: impl FnMut(u32, u32, f64)) {
+    let [a, b, c] = *points;
+    let cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    if cross.abs() < 1e-12 {
+        return;
+    }
+    let min_x = a[0].min(b[0]).min(c[0]);
+    let max_x = a[0].max(b[0]).max(c[0]);
+    let min_y = a[1].min(b[1]).min(c[1]);
+    let max_y = a[1].max(b[1]).max(c[1]);
+    let x0 = ((min_x - 0.5).ceil().max(0.0)) as u32;
+    let x1 = ((max_x - 0.5).ceil() as u32).min(WIDTH);
+    let y0 = ((min_y - 0.5).ceil().max(0.0)) as u32;
+    let y1 = ((max_y - 0.5).ceil() as u32).min(HEIGHT);
+    for y in y0..y1 {
+        let py = y as f64 + 0.5;
+        for x in x0..x1 {
+            let px = x as f64 + 0.5;
+            let u = ((px - a[0]) * (c[1] - a[1]) - (py - a[1]) * (c[0] - a[0])) / cross;
+            let v = ((b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0])) / cross;
+            if u >= -1e-9 && v >= -1e-9 && u + v <= 1.0 + 1e-9 {
+                span(y, x, zs[0] + u * (zs[2] - zs[0]) + v * (zs[1] - zs[0]));
             }
         }
     }
-    output
 }
 
-fn paint_buildings(image: &mut RgbImage, tiers: BTreeMap<u32, Vec<Face>>) -> GrayImage {
-    let mut heights = GrayImage::new(WIDTH, HEIGHT);
-    let mut footprint = GrayImage::new(WIDTH, HEIGHT);
-    for roof in tiers.values().flatten() {
-        fill(&roof.points, |y, begin, end| {
+/// Paint buildings from exact per-pixel roof heights: no tiers, no mask
+/// morphology. `ground_z` holds the baked ground elevation per pixel
+/// (NEG_INFINITY where no ground surface exists); each roof pixel's base is
+/// sampled there, falling back to the face's recorded base. Walls are drawn
+/// along the picker's inverse projection, roofs last, with a per-pixel
+/// surface-elevation buffer so taller structures correctly overlap shorter
+/// ones. Returns the pick-height image (codes per metre as given).
+fn paint_buildings(
+    image: &mut RgbImage,
+    roofs: Vec<Face>,
+    height_codes_per_metre: f64,
+    ground_z: &[f64],
+) -> GrayImage {
+    let npix = (WIDTH * HEIGHT) as usize;
+    let mut top_z = vec![f64::NEG_INFINITY; npix];
+    let mut top_col = vec![Rgb([0, 0, 0]); npix];
+    let mut top_base = vec![0.0f64; npix];
+    for face in &roofs {
+        fill(&face.points, |y, begin, end| {
             for x in begin..end {
-                if x + 14 < WIDTH && y + 20 < HEIGHT {
-                    footprint.put_pixel(x + 14, y + 20, Luma([255]));
+                let i = (y * WIDTH + x) as usize;
+                if face.elevation > top_z[i] {
+                    top_z[i] = face.elevation;
+                    top_col[i] = face.swatch;
+                    top_base[i] = face.base;
                 }
             }
         });
     }
-    let shadow = imageops::blur(&footprint, 7.0);
-    for (pixel, value) in image.pixels_mut().zip(shadow.pixels()) {
-        let strength = value[0] as f64 / 255.0 * 0.38;
-        for (channel, shade) in pixel.0.iter_mut().zip([32, 54, 58]) {
-            *channel = (*channel as f64 * (1.0 - strength) + shade as f64 * strength) as u8;
+    // Local base per roof pixel: ground buffer first (exact surface), then the
+    // face base, searched only within a small radius (no 64 m guesses).
+    let base_at = |x: u32, y: u32, fallback: f64| -> f64 {
+        let direct = ground_z[(y * WIDTH + x) as usize];
+        if direct.is_finite() {
+            return direct;
         }
-    }
-
-    for (tier, mut layer) in tiers {
-        layer.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
-        let mut mask = GrayImage::new(WIDTH, HEIGHT);
-        let mut roof = RgbImage::from_pixel(WIDTH, HEIGHT, Rgb([228, 225, 218]));
-        for face in layer {
-            fill(&face.points, |y, begin, end| {
-                for x in begin..end {
-                    mask.put_pixel(x, y, Luma([255]));
-                    roof.put_pixel(x, y, face.swatch);
+        for radius in 1..=4i32 {
+            let mut best: Option<f64> = None;
+            for dy in -radius..=radius {
+                for dx in -radius..=radius {
+                    if dx.abs() != radius && dy.abs() != radius {
+                        continue;
+                    }
+                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                    if nx < 0 || ny < 0 || nx >= WIDTH as i32 || ny >= HEIGHT as i32 {
+                        continue;
+                    }
+                    let z = ground_z[(ny as u32 * WIDTH + nx as u32) as usize];
+                    if z.is_finite() {
+                        best = Some(best.map_or(z, |b: f64| b.min(z)));
+                    }
                 }
-            });
+            }
+            if let Some(z) = best {
+                return z;
+            }
         }
-
-        // Seal tiny seams and omit thin rooftop fixtures from the silhouette.
-        let mask = morph(&morph(&mask, 4, true), 4, false);
-        let mask = morph(&morph(&mask, 5, false), 5, true);
-        let roof = imageops::blur(&roof, 0.9);
-        let visible: Vec<_> = mask.enumerate_pixels().filter_map(|(x, y, coverage)| {
-            (coverage[0] > 0).then_some((x as i32, y as i32, *roof.get_pixel(x, y)))
-        }).collect();
-        let height = tier as f64 * TIER_METRES;
-        let shift = ROOF_RISE.map(|axis| (axis * height * SCALE).round() as i32);
-        let steps = shift[0].abs().max(shift[1].abs());
-        for step in 0..=steps {
-            let proportion = step as f64 / steps as f64;
-            let [dx, dy] = shift.map(|axis| (axis as f64 * proportion).round() as i32);
-            let shade = (121.0 + 26.0 * proportion).round() as u8;
-            let wall = Rgb([shade - 6, shade + 7, shade + 11]);
-            let picked_height = Luma([(height * 8.0 * proportion).round() as u8]);
-            for &(x, y, color) in &visible {
-                let (sx, sy) = ((x + dx) as u32, (y + dy) as u32);
-                if sx < WIDTH && sy < HEIGHT {
-                    image.put_pixel(sx, sy, if step == steps { color } else { wall });
-                    heights.put_pixel(sx, sy, picked_height);
+        fallback
+    };
+    let mut heights = vec![0.0f64; npix];
+    let mut pixels: Vec<(u32, u32)> = Vec::new();
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            let i = (y * WIDTH + x) as usize;
+            if top_z[i].is_finite() {
+                let base = base_at(x, y, top_base[i]);
+                let h = top_z[i] - base;
+                if h > 0.3 {
+                    heights[i] = h;
+                    pixels.push((x, y));
                 }
             }
         }
     }
-    heights
+    // Neutral sourced-style ground under every footprint, so terrain holes
+    // cannot show through as dark seams beneath walls.
+    for &(x, y) in &pixels {
+        let i = (y * WIDTH + x) as usize;
+        if !ground_z[i].is_finite() {
+            image.put_pixel(x, y, Rgb([148, 154, 148]));
+        }
+    }
+    // Height-aware contact shadow: offset grows with building height.
+    let mut shadow = GrayImage::new(WIDTH, HEIGHT);
+    for &(x, y) in &pixels {
+        let i = (y * WIDTH + x) as usize;
+        let shift = [
+            (0.4213 * heights[i] * SCALE * 0.22).round() as i32,
+            (0.9925 * heights[i] * SCALE * 0.22).round() as i32,
+        ];
+        let (sx, sy) = (x as i32 + shift[0], y as i32 + shift[1]);
+        if sx >= 0 && sy >= 0 && (sx as u32) < WIDTH && (sy as u32) < HEIGHT {
+            shadow.put_pixel(sx as u32, sy as u32, Luma([255]));
+        }
+    }
+    let shadow = imageops::blur(&shadow, 2.0);
+    for (pixel, value) in image.pixels_mut().zip(shadow.pixels()) {
+        let strength = value[0] as f64 / 255.0 * 0.30;
+        for (channel, shade) in pixel.0.iter_mut().zip([32, 58, 65]) {
+            *channel = (*channel as f64 * (1.0 - strength) + shade as f64 * strength) as u8;
+        }
+    }
+    // Walls first, roofs last, ordered by the surface-elevation buffer.
+    let mut pick = GrayImage::new(WIDTH, HEIGHT);
+    let mut surface = vec![f64::NEG_INFINITY; npix];
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            let i = (y * WIDTH + x) as usize;
+            if ground_z[i].is_finite() {
+                surface[i] = ground_z[i];
+            }
+        }
+    }
+    let mut order = pixels.clone();
+    order.sort_by(|&a, &b| {
+        let ia = (a.1 * WIDTH + a.0) as usize;
+        let ib = (b.1 * WIDTH + b.0) as usize;
+        heights[ia].total_cmp(&heights[ib])
+    });
+    for (x, y) in order {
+        let i = (y * WIDTH + x) as usize;
+        let height = heights[i];
+        let base = base_at(x, y, top_base[i]);
+        let shift = ROOF_RISE.map(|axis| (axis * height * SCALE).round() as i32);
+        let steps = shift[0].abs().max(shift[1].abs()).max(1);
+        for step in 0..=steps {
+            let t = step as f64 / steps as f64;
+            let (sx, sy) = (
+                (x as i32 + (shift[0] as f64 * t).round() as i32),
+                (y as i32 + (shift[1] as f64 * t).round() as i32),
+            );
+            if sx < 0 || sy < 0 || sx >= WIDTH as i32 || sy >= HEIGHT as i32 {
+                continue;
+            }
+            let si = (sy as u32 * WIDTH + sx as u32) as usize;
+            let frag_z = base + height * t;
+            if frag_z < surface[si] - 0.01 {
+                continue;
+            }
+            surface[si] = frag_z;
+            if step == steps {
+                image.put_pixel(sx as u32, sy as u32, top_col[i]);
+            } else {
+                let shade = (118.0 + 30.0 * t).round() as u8;
+                image.put_pixel(sx as u32, sy as u32, Rgb([shade - 10, shade + 4, shade + 9]));
+            }
+            let code = (height * t * height_codes_per_metre).round().clamp(0.0, 255.0) as u8;
+            pick.put_pixel(sx as u32, sy as u32, Luma([code]));
+        }
+    }
+    pick
 }
 
-fn render(mut tile: Tile) -> (RgbImage, GrayImage) {
-    tile.ground.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
-    let mut image = RgbImage::from_pixel(WIDTH, HEIGHT, CONCRETE);
-    for face in tile.ground {
-        paint(&mut image, &face.points, face.swatch);
+fn render(tile: Tile) -> (RgbImage, GrayImage) {
+    let npix = (WIDTH * HEIGHT) as usize;
+    let mut ground_z = vec![f64::NEG_INFINITY; npix];
+    let mut ground_col = vec![CONCRETE; npix];
+    for face in &tile.ground {
+        fill_z(&face.points, [face.elevation; 3], |y, x, z| {
+            let i = (y * WIDTH + x) as usize;
+            if z > ground_z[i] {
+                ground_z[i] = z;
+                ground_col[i] = face.swatch;
+            }
+        });
     }
+    let mut image = RgbImage::from_fn(WIDTH, HEIGHT, |x, y| ground_col[(y * WIDTH + x) as usize]);
     let mut image = imageops::blur(&image, 2.4);
     paint_taxiway(&mut image);
-    let heights = paint_buildings(&mut image, tile.roofs);
+    let heights = paint_buildings(&mut image, tile.roofs, 8.0, &ground_z);
     (
         imageops::resize(&image, WIDTH / 2, HEIGHT / 2, imageops::FilterType::Lanczos3),
         imageops::resize(&heights, WIDTH / 2, HEIGHT / 2, imageops::FilterType::Nearest),
@@ -545,20 +651,130 @@ fn main() -> Result<()> {
             "--seashell-art" => {
                 if args.len() < 5 {
                     return Err(invalid(
-                        "Usage: turf-airport-map --seashell-art <height-tile-dir> <placement.json> <model-folder> <output-dir> [<fallback-tile-dir> ...]",
+                        "Usage: turf-airport-map --seashell-art <height-tile-dir> <placements.json> <sixng-root> <output-dir> [<fallback-tile-dir> ...] [--surfaces <manifest> <sixng-root>]",
                     ).into());
                 }
-                return terrain_art::landmark(&args[1], &args[2], &args[3], &args[4], &args[5..]);
+                let mut fallbacks: Vec<PathBuf> = Vec::new();
+                let mut surfaces: Option<(PathBuf, PathBuf)> = None;
+                let mut i = 5;
+                while i < args.len() {
+                    if args[i].to_str() == Some("--surfaces") {
+                        if i + 2 >= args.len() {
+                            return Err(invalid("--surfaces needs a manifest and a sixng root").into());
+                        }
+                        surfaces = Some((args[i + 1].clone(), args[i + 2].clone()));
+                        i += 3;
+                    } else {
+                        fallbacks.push(args[i].clone());
+                        i += 1;
+                    }
+                }
+                let surfaces_ref = surfaces.as_ref().map(|(a, b)| (a.as_path(), b.as_path()));
+                return terrain_art::landmark(&args[1], &args[2], &args[3], &args[4], &fallbacks, surfaces_ref);
             }
             "--overview-terrain-art" => {
                 if args.len() < 3 {
                     return Err(invalid(
-                        "Usage: turf-airport-map --overview-terrain-art <height-tile-dir> <output.png> [<fallback-tile-dir> ...]",
+                        "Usage: turf-airport-map --overview-terrain-art <height-tile-dir> <output.png> [--water <tile-dir>] [--structures <manifest> <sixng-root>] [<fallback-tile-dir> ...]",
                     ).into());
                 }
-                let map = terrain_art::render(&args[1], &args[3..])?;
+                let mut fallbacks: Vec<PathBuf> = Vec::new();
+                let mut water: Option<PathBuf> = None;
+                let mut structures: Option<(PathBuf, PathBuf)> = None;
+                let mut i = 3;
+                while i < args.len() {
+                    match args[i].to_str() {
+                        Some("--water") if i + 1 < args.len() => {
+                            water = Some(args[i + 1].clone());
+                            i += 2;
+                        }
+                        Some("--structures") if i + 1 < args.len() => {
+                            structures = Some((args[i + 1].clone(), args[i + 1].clone()));
+                            i += 2;
+                        }
+                        _ => {
+                            fallbacks.push(args[i].clone());
+                            i += 1;
+                        }
+                    }
+                }
+                let structures_ref = structures.as_ref().map(|(a, _)| a.as_path());
+                let map = terrain_art::render_layers(
+                    &args[1], &fallbacks, water.as_deref(), structures_ref,
+                )?;
                 map.save(&args[2])?;
                 return Ok(());
+            }
+            "--scan-candidates" => {
+                if args.len() != 5 {
+                    return Err(invalid(
+                        "Usage: turf-airport-map --scan-candidates <area-cache> <min-reach> <out.json> <out-ids.txt>",
+                    ).into());
+                }
+                let reach = args[2].to_str().ok_or_else(|| invalid("Invalid reach"))?.parse()?;
+                return structures::scan_candidates(&args[1], reach, &args[3], &args[4]);
+            }
+            "--classify" => {
+                if args.len() != 6 && args.len() != 7 {
+                    return Err(invalid(
+                        "Usage: turf-airport-map --classify <candidates.json> <sixng-root> <structures.json> <surfaces.json> <rejects.json> [<wide-raster.bin>]",
+                    ).into());
+                }
+                return structures::classify(
+                    &args[1], &args[2], &args[3], &args[4], &args[5],
+                    args.get(6).map(PathBuf::as_path),
+                );
+            }
+            "--ray-check" => {
+                if args.len() != 6 {
+                    return Err(invalid(
+                        "Usage: turf-airport-map --ray-check <manifest> <sixng-root> <west,south,east,north> <metres-per-sample> <col,row;...>",
+                    ).into());
+                }
+                let spacing = args[4].to_str().ok_or_else(|| invalid("Invalid sample spacing"))?.parse()?;
+                let samples = args[5].to_str().ok_or_else(|| invalid("Invalid samples"))?;
+                return terrain_tile::ray_check(
+                    &args[1], &args[2], terrain_tile::Bounds::parse(&args[3])?, spacing, samples,
+                );
+            }
+            "--stitch-check" => {
+                if args.len() != 6 {
+                    return Err(invalid(
+                        "Usage: turf-airport-map --stitch-check <combined-tile-dir> <nw> <ne> <sw> <se>",
+                    ).into());
+                }
+                return terrain_tile::stitch_check(&args[1], [&args[2], &args[3], &args[4], &args[5]]);
+            }
+            "--probe" => {
+                if args.len() != 4 {
+                    return Err(invalid("Usage: turf-airport-map --probe <terrain-tile-dir> <water-tile-dir> <x,y;...>").into());
+                }
+                let points = args[3].to_str().ok_or_else(|| invalid("Invalid points"))?;
+                return terrain_tile::probe(&args[1], &args[2], points);
+            }
+            "--sample-tile" => {
+                if args.len() != 3 {
+                    return Err(invalid("Usage: turf-airport-map --sample-tile <tile-dir> <col,row;...>").into());
+                }
+                let samples = args[2].to_str().ok_or_else(|| invalid("Invalid samples"))?;
+                return terrain_tile::sample_tile(&args[1], samples);
+            }
+            "--tile-diff" => {
+                if args.len() != 3 {
+                    return Err(invalid("Usage: turf-airport-map --tile-diff <tile-dir-a> <tile-dir-b>").into());
+                }
+                return terrain_tile::tile_diff(&args[1], &args[2]);
+            }
+            "--water-tile" => {
+                if args.len() != 5 {
+                    return Err(invalid(
+                        "Usage: turf-airport-map --water-tile <water_quads.json> <west,south,east,north> <metres-per-sample> <output-dir>",
+                    ).into());
+                }
+                let spacing = args[3].to_str().ok_or_else(|| invalid("Invalid sample spacing"))?.parse()?;
+                return source_layers::water_tile(
+                    &args[1], terrain_tile::Bounds::parse(&args[2])?, spacing, &args[4],
+                );
             }
             "--overview-terrain-assets" => {
                 if args.len() != 3 {

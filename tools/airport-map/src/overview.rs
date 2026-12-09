@@ -143,3 +143,17 @@ pub(crate) fn select_sources(index: &ArchiveIndex) -> Result<Overview<'_>> {
     })
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cell_names_parse() {
+        assert_eq!(cell_and_detail("s01_w06_004_slod"), Some(("s01_w06", "slod")));
+        assert_eq!(cell_and_detail("s14_e03_slod2"), Some(("s14_e03", "slod2")));
+        assert_eq!(cell_and_detail("n20_e07_999_hd"), Some(("n20_e07", "hd")));
+        assert_eq!(cell_and_detail("ap_07_nterminalc01"), None);
+        assert_eq!(cell_and_detail("s01_w06_004_lod"), None);
+    }
+}

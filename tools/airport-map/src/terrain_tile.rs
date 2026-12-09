@@ -15,10 +15,10 @@ const HEIGHT_CODES_PER_METRE: f64 = 10.0;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Bounds {
-    pub(crate) west: f64,
-    pub(crate) south: f64,
-    pub(crate) east: f64,
-    pub(crate) north: f64,
+    pub west: f64,
+    pub south: f64,
+    pub east: f64,
+    pub north: f64,
 }
 
 impl Bounds {
@@ -309,8 +309,12 @@ pub(crate) fn visit_resource(
     Ok(())
 }
 
-fn cross([a, b, c]: Position, [x, y, z]: Position) -> Position {
+pub(crate) fn cross([a, b, c]: Position, [x, y, z]: Position) -> Position {
     [b * z - c * y, c * x - a * z, a * y - b * x]
+}
+
+pub(crate) fn placed_vertex_pub(point: Position, placement: &TerrainPlacement) -> Position {
+    placed_vertex(point, placement)
 }
 
 fn placed_vertex([x, y, z]: Position, placement: &TerrainPlacement) -> Position {
@@ -324,3 +328,261 @@ fn placed_vertex([x, y, z]: Position, placement: &TerrainPlacement) -> Position 
     })
 }
 
+
+/// Independent validation: cast a vertical ray at exact pixel centres against
+/// the original placed triangles (Moller-style barycentric test, written
+/// separately from the rasterizer) and report the top hit and its source.
+pub fn ray_check(
+    manifest: &Path, exports: &Path, bounds: Bounds, metres_per_sample: f64, samples: &str,
+) -> Result<()> {
+    let inputs = from_manifest(manifest)?;
+    let sources = models_in_bounds(&inputs, bounds)?;
+    let mut paths = BTreeMap::<String, PathBuf>::new();
+    for entry in fs::read_dir(exports.join("models/levels"))? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some((_, offset)) = name.to_str().and_then(|name| name.rsplit_once('_')) else {
+            continue;
+        };
+        let key = format!("levels.rpf@{offset}");
+        if sources.contains_key(key.as_str()) {
+            paths.insert(key, entry.path());
+        }
+    }
+    for sample in samples.split(';').filter(|s| !s.trim().is_empty()) {
+        let (col, row) = sample.split_once(',')
+            .ok_or_else(|| invalid(format!("Invalid sample {sample}")))?;
+        let col: u32 = col.trim().parse()?;
+        let row: u32 = row.trim().parse()?;
+        let x = bounds.west + (f64::from(col) + 0.5) * metres_per_sample;
+        let y = bounds.north - (f64::from(row) + 0.5) * metres_per_sample;
+        let mut best: Option<(f64, &str, &str)> = None;
+        for (resource, placements) in &sources {
+            let folder = paths.get(*resource)
+                .ok_or_else(|| invalid(format!("Missing terrain export {resource}")))?;
+            for placement in placements {
+                visit_resource(folder, resource, &[placement], |triangle, _| {
+                    let [a, b, c] = triangle;
+                    let denom = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+                    if denom.abs() < 1e-12 {
+                        return;
+                    }
+                    let u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / denom;
+                    let v = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / denom;
+                    let w = 1.0 - u - v;
+                    if u >= -1e-9 && v >= -1e-9 && w >= -1e-9 {
+                        let z = u * a[2] + v * b[2] + w * c[2];
+                        if best.is_none_or(|(bz, _, _)| z > bz) {
+                            best = Some((z, resource, placement.member.as_str()));
+                        }
+                    }
+                })?;
+            }
+        }
+        match best {
+            Some((z, resource, member)) => println!(
+                "{{\"col\":{col},\"row\":{row},\"x\":{x:.3},\"y\":{y:.3},\"height\":{z:.4},\"resource\":\"{resource}\",\"member\":\"{member}\"}}"
+            ),
+            None => println!(
+                "{{\"col\":{col},\"row\":{row},\"x\":{x:.3},\"y\":{y:.3},\"height\":null}}"
+            ),
+        }
+    }
+    Ok(())
+}
+
+fn read_height_tile(dir: &Path) -> Result<(crate::terrain_art::Grid, Vec<u16>, u32, u32)> {
+    let (grid, image) = crate::terrain_art::read_tile(dir)?;
+    let (w, h) = (image.width(), image.height());
+    Ok((grid, image.into_raw(), w, h))
+}
+
+/// Compare a combined height tile against four quadrant tiles on the same
+/// lattice. Quadrants may split the combined bounds at any lattice line.
+/// Any differing sample fails the gate.
+pub fn stitch_check(combined: &Path, quadrants: [&Path; 4]) -> Result<()> {
+    let (grid, codes, w, h) = read_height_tile(combined)?;
+    let spacing = grid.metres_per_sample;
+    let mut tiles = Vec::new();
+    for dir in quadrants {
+        let (qgrid, qcodes, qw, qh) = read_height_tile(dir)?;
+        if qgrid.metres_per_sample != spacing || qgrid.height_bias != grid.height_bias
+            || qgrid.height_codes_per_metre != grid.height_codes_per_metre
+        {
+            return Err(invalid(format!("Quadrant {} uses a different lattice", dir.display())).into());
+        }
+        tiles.push((qgrid, qcodes, qw, qh));
+    }
+    let mut differing = 0usize;
+    let mut uncovered = 0usize;
+    let mut first: Vec<String> = Vec::new();
+    for row in 0..h {
+        for col in 0..w {
+            let x = grid.bounds[0] + (f64::from(col) + 0.5) * spacing;
+            let y = grid.bounds[3] - (f64::from(row) + 0.5) * spacing;
+            let mut found = false;
+            for (qgrid, qcodes, qw, _) in &tiles {
+                let qc = ((x - qgrid.bounds[0]) / spacing - 0.5).round();
+                let qr = ((qgrid.bounds[3] - y) / spacing - 0.5).round();
+                if qc < 0.0 || qr < 0.0 || qc >= f64::from(*qw) || qr >= f64::from(qgrid.size[1]) {
+                    continue;
+                }
+                if ((x - qgrid.bounds[0]) / spacing - 0.5 - qc).abs() > 1e-6
+                    || ((qgrid.bounds[3] - y) / spacing - 0.5 - qr).abs() > 1e-6
+                {
+                    continue;
+                }
+                found = true;
+                let a = codes[(row * w + col) as usize];
+                let b = qcodes[(qr as u32 * qw + qc as u32) as usize];
+                if a != b {
+                    differing += 1;
+                    if first.len() < 5 {
+                        first.push(format!("col {col} row {row}: combined {a} vs quadrant {b}"));
+                    }
+                }
+                break;
+            }
+            if !found {
+                uncovered += 1;
+            }
+        }
+    }
+    println!("stitch-check: {} samples, {} differing, {} not covered by quadrants", w * h, differing, uncovered);
+    for line in &first {
+        println!("  {line}");
+    }
+    if differing > 0 || uncovered > 0 {
+        return Err(invalid(format!("{differing} differing, {uncovered} uncovered samples")).into());
+    }
+    Ok(())
+}
+
+/// Compare two height tiles that must share one grid, pixel for pixel.
+pub fn tile_diff(a_dir: &Path, b_dir: &Path) -> Result<()> {
+    let (agrid, acodes, w, h) = read_height_tile(a_dir)?;
+    let (bgrid, bcodes, _, _) = read_height_tile(b_dir)?;
+    if agrid != bgrid {
+        return Err(invalid("Tiles do not share a grid").into());
+    }
+    let differing = acodes.iter().zip(&bcodes).filter(|(a, b)| a != b).count();
+    println!("tile-diff: {} samples, {} differing", w * h, differing);
+    if differing > 0 {
+        return Err(invalid(format!("{differing} samples differ")).into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn placement(position: [f64; 3], rotation: [f64; 4], scale_xy: f64, scale_z: f64) -> TerrainPlacement {
+        serde_json::from_value(serde_json::json!({
+            "resource": "levels.rpf@0",
+            "member": "s01_w06_001_hd",
+            "map_resource": "levels.rpf@1",
+            "placement_index": 0,
+            "guid": "0",
+            "position": position,
+            "rotation_world": rotation,
+            "scale_xy": scale_xy,
+            "scale_z": scale_z,
+        })).unwrap()
+    }
+
+    #[test]
+    fn glb_axes_convert_with_identity_placement() {
+        // GLB (x, y, z) maps to local (x, -z, y) before the world transform.
+        let p = placement([10.0, 20.0, 30.0], [0.0, 0.0, 0.0, 1.0], 1.0, 1.0);
+        let out = placed_vertex([1.0, 2.0, 3.0], &p);
+        assert_eq!(out, [11.0, 17.0, 32.0]);
+    }
+
+    #[test]
+    fn scale_applies_per_axis_group() {
+        let p = placement([0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], 2.0, 3.0);
+        let out = placed_vertex([1.0, 2.0, 3.0], &p);
+        assert_eq!(out, [2.0, -6.0, 6.0]);
+    }
+
+    #[test]
+    fn quarter_turn_about_z_rotates_xy() {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let p = placement([0.0, 0.0, 0.0], [0.0, 0.0, s, s], 1.0, 1.0);
+        let out = placed_vertex([1.0, 0.0, 0.0], &p);
+        assert!(out[0].abs() < 1e-9 && (out[1] - 1.0).abs() < 1e-9 && out[2].abs() < 1e-9, "{out:?}");
+    }
+
+    #[test]
+    fn bounds_parse_and_reject() {
+        let b = Bounds::parse(Path::new("-2752,-640,-2368,-320")).unwrap();
+        assert_eq!((b.west, b.south, b.east, b.north), (-2752.0, -640.0, -2368.0, -320.0));
+        assert!(Bounds::parse(Path::new("1,2,3")).is_err());
+        assert!(Bounds::parse(Path::new("5,0,4,9")).is_err());
+    }
+
+    #[test]
+    fn pixel_centre_sample_uses_top_surface() {
+        let bounds = Bounds { west: 0.0, south: 0.0, east: 16.0, north: 16.0 };
+        let mut tile = TerrainTile::new(bounds, 8.0).unwrap();
+        // Flat quad at z=5 over the whole tile, two triangles.
+        tile.paint_triangle([[0.0, 0.0, 5.0], [16.0, 0.0, 5.0], [16.0, 16.0, 5.0]]);
+        tile.paint_triangle([[0.0, 0.0, 5.0], [16.0, 16.0, 5.0], [0.0, 16.0, 5.0]]);
+        assert!(tile.elevations.iter().all(|z| *z == 5.0));
+        // A higher overlapping triangle wins at its samples only.
+        tile.paint_triangle([[10.0, 2.0, 9.0], [16.0, 2.0, 9.0], [16.0, 10.0, 9.0]]);
+        assert_eq!(tile.elevations[3], 9.0);
+        assert_eq!(tile.elevations[0], 5.0);
+    }
+}
+
+/// Print decoded baked heights at the requested samples, for ray-check diffs.
+pub fn sample_tile(dir: &Path, samples: &str) -> Result<()> {
+    let (grid, codes, w, h) = read_height_tile(dir)?;
+    for sample in samples.split(';').filter(|s| !s.trim().is_empty()) {
+        let (col, row) = sample.split_once(',')
+            .ok_or_else(|| invalid(format!("Invalid sample {sample}")))?;
+        let col: u32 = col.trim().parse()?;
+        let row: u32 = row.trim().parse()?;
+        if col >= w || row >= h {
+            return Err(invalid(format!("Sample {sample} outside the tile")).into());
+        }
+        let code = codes[(row * w + col) as usize];
+        let height = if code == 0 {
+            "null".to_string()
+        } else {
+            format!("{:.4}", (f64::from(code) - grid.height_bias) / grid.height_codes_per_metre)
+        };
+        println!("{{\"col\":{col},\"row\":{row},\"height\":{height}}}");
+    }
+    Ok(())
+}
+
+/// Probe terrain + water tiles at game coordinates (pixel-centre samples).
+pub fn probe(terrain_dir: &Path, water_dir: &Path, points: &str) -> Result<()> {
+    let (tgrid, tcodes, tw, th) = read_height_tile(terrain_dir)?;
+    let (wgrid, wcodes, _, _) = read_height_tile(water_dir)?;
+    if tgrid.bounds != wgrid.bounds || tgrid.metres_per_sample != wgrid.metres_per_sample {
+        return Err(invalid("Probe tiles do not share a lattice").into());
+    }
+    let spacing = tgrid.metres_per_sample;
+    let decode = |code: u16| -> Option<f64> {
+        if code == 0 { None } else { Some((f64::from(code) - tgrid.height_bias) / tgrid.height_codes_per_metre) }
+    };
+    for point in points.split(';').filter(|s| !s.trim().is_empty()) {
+        let (xs, ys) = point.split_once(',').ok_or_else(|| invalid(format!("Invalid point {point}")))?;
+        let (x, y): (f64, f64) = (xs.trim().parse()?, ys.trim().parse()?);
+        let col = ((x - tgrid.bounds[0]) / spacing).floor() as i64;
+        let row = ((tgrid.bounds[3] - y) / spacing).floor() as i64;
+        if col < 0 || row < 0 || col >= i64::from(tw) || row >= i64::from(th) {
+            println!("{{\"x\":{x},\"y\":{y},\"error\":\"outside tile\"}}");
+            continue;
+        }
+        let i = (row as u32 * tw + col as u32) as usize;
+        let fmt = |v: Option<f64>| v.map_or("null".to_string(), |z| format!("{z:.3}"));
+        println!("{{\"x\":{x},\"y\":{y},\"col\":{col},\"row\":{row},\"terrain_z\":{},\"water_z\":{}}}",
+            fmt(decode(tcodes[i])), fmt(decode(wcodes[i])));
+    }
+    Ok(())
+}
