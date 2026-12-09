@@ -84,11 +84,11 @@ func verify_landmark(picker: AreaOpen, output: String, anchor: Array) -> void:
 	# Convert the fixture's original XY to the independently recorded atlas grid.
 	var map := picker._map
 	map.fit()
-	var atlas_rect: Rect2 = map._map_rect(map.LEONIDA_BOUNDS)
+	var atlas_rect := MapView.plane_rect(MapView.LEONIDA)
 	var uv := Vector2((ground.x + 10240.0) / (1728.0 * 8.0), (10240.0 - ground.y) / (2368.0 * 8.0))
 	var click := InputEventMouseButton.new()
 	click.button_index = MOUSE_BUTTON_LEFT
-	click.position = map._poster_to_screen(atlas_rect.position + uv * atlas_rect.size)
+	click.position = map.view.plane_to_screen(atlas_rect.position + uv * atlas_rect.size)
 	click.pressed = true
 	map._gui_input(click)
 	click.pressed = false

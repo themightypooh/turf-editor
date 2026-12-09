@@ -1,7 +1,7 @@
 //! Render one 512 m block (2x2 level-ZMAX tiles) of the oblique map.
 //!
 //! Projection: terrain is drawn top-down; a structure point h metres above
-//! the structure's base is drawn at xy + ROOF_SHIFT * h, exactly the shift
+//! the structure's base is drawn at xy + roof_shift() * h, exactly the shift
 //! the picker inverts. Along one projection ray the camera sees the highest
 //! h first, so the depth rule is "structures over terrain, then larger h";
 //! between terrain pieces the higher surface wins (skirts overlap).
@@ -13,7 +13,7 @@
 //! coarse 8 m layer so no pixel is ever transparent.
 
 use super::cache::{self, LAYER_DECAL};
-use super::grid::{self, ROOF_SHIFT, TILE_PX};
+use super::grid::{self, TILE_PX};
 use super::placements::{Kind, Placement};
 use super::water::{Quads, WaterQuad};
 use std::collections::HashMap;
@@ -170,6 +170,7 @@ pub fn prepare_block(
         } else {
             0.0
         };
+        let roof = grid::roof_shift();
         for &(t, layer) in &member.tris {
             let w = t.map(|i| world[i as usize]);
             let ab = [w[1][0] - w[0][0], w[1][1] - w[0][1], w[1][2] - w[0][2]];
@@ -179,8 +180,8 @@ pub fn prepare_block(
                 n = n.map(|v| -v);
             }
             let h = w.map(|v| if structure { (v[2] - base).max(0.0) } else { 0.0 });
-            let x: [f64; 3] = std::array::from_fn(|i| w[i][0] + ROOF_SHIFT[0] * h[i]);
-            let y: [f64; 3] = std::array::from_fn(|i| w[i][1] + ROOF_SHIFT[1] * h[i]);
+            let x: [f64; 3] = std::array::from_fn(|i| w[i][0] + roof[0] * h[i]);
+            let y: [f64; 3] = std::array::from_fn(|i| w[i][1] + roof[1] * h[i]);
             let (minx, maxx) = (x[0].min(x[1]).min(x[2]), x[0].max(x[1]).max(x[2]));
             let (miny, maxy) = (y[0].min(y[1]).min(y[2]), y[0].max(y[1]).max(y[2]));
             // Degenerate in projection: nothing to draw.

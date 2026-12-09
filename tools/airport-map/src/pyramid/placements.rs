@@ -79,7 +79,8 @@ impl Placement {
         let mut b = [x - r, y - r, x + r, y + r];
         if self.kind == Kind::Structure {
             let rise = 2.0 * r;
-            let (sx, sy) = (x + grid::ROOF_SHIFT[0] * rise, y + grid::ROOF_SHIFT[1] * rise);
+            let [rx, ry] = grid::roof_shift();
+            let (sx, sy) = (x + rx * rise, y + ry * rise);
             b = [b[0].min(sx - r), b[1].min(sy - r), b[2].max(sx + r), b[3].max(sy + r)];
         }
         b

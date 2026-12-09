@@ -227,7 +227,7 @@ func _search() -> void:
 	if coords != null:
 		_list.visible = false
 		_map.center = Vector2(coords[0], coords[1])
-		_map.zoom_to(_map.center, 2.5)
+		_map.fly_to(_map.center, 1.0)
 		_refresh_readout()
 		return
 	_hits = AreaIndex.search_all(q, 40)
@@ -251,7 +251,7 @@ func _jump_to_hit(i: int) -> void:
 	var rec: Dictionary = _hits[i]
 	_map.center = Vector2(float(rec.position[0]), float(rec.position[1]))
 	_focus_id = "" if str(rec.kind) == "landmark" else str(rec.id)
-	_map.zoom_to(_map.center, 3.0)
+	_map.fly_to(_map.center, 1.5)
 	_refresh_readout()
 
 
@@ -503,38 +503,27 @@ func _exit_tree() -> void:
 
 
 ## ---------------------------------------------------------------- the map
-## ---------------------------------------------------------------- the map
-## One continuous oblique map of Leonida, streamed from tiles (MapTiles): the whole island down to
-## street level. Tiles are drawn in the north-up map plane; the angled projection turns them to the
-## picker's heading and pitch. Roofs in the tiles are already shifted by their height along
-## ROOF_SHIFT, and the pick tiles undo that shift so a click on a roof selects the ground below it.
+## One continuous oblique map of Leonida, streamed from tiles (MapTiles) and viewed through MapView:
+## the whole island down to street level. This class only handles input and drawing.
 class _Map extends Control:
 	signal moved(final: bool)
 
-	const LEONIDA_BOUNDS := Rect2(-10240, -8704, 13824, 18944)
-	const HEADING := -23.0
-	const PITCH_SCALE := 0.68
-	## Screen px per map px at the closest zoom (about 4 screen px per metre: 2x the finest tiles).
-	const MAX_ZOOM := 24.0
-	## Below this many screen px per metre the roof shift is under a pixel: picks take the map point.
-	const PICK_SHIFT_MIN_PX_PER_M := 0.5
-
 	var tex: Texture2D
 	var tiles := MapTiles.new()
+	var view := MapView.new(tiles.manifest)
 	var center := Vector2.ZERO    # game metres
 	var radius := 40.0            # game metres
-	var zoom := 0.25              # screen px per map px
-	var origin := Vector2.ZERO    # projected map px at the control's top-left
-	var _projection := Transform2D(
-		Vector2(cos(deg_to_rad(HEADING)), sin(deg_to_rad(HEADING)) * PITCH_SCALE),
-		Vector2(-sin(deg_to_rad(HEADING)), cos(deg_to_rad(HEADING)) * PITCH_SCALE),
-		Vector2.ZERO)
 	var _drag := ""               # "", "place", "pan"
 	var _last := Vector2.ZERO
 	var _fly: Tween
 	## Frame times while the map is moving, for the smoothness check.
 	var frame_usec: PackedInt64Array = []
 	var _moving_until := 0
+
+	var zoom: float:
+		get: return view.zoom
+	var origin: Vector2:
+		get: return view.origin
 
 	func _init() -> void:
 		clip_contents = true
@@ -549,74 +538,51 @@ class _Map extends Control:
 		fit()
 
 	func _fit_zoom() -> float:
-		if size.x < 1.0 or size.y < 1.0:
-			return 0.25
-		var world: Rect2 = _projection * _map_rect(LEONIDA_BOUNDS)
-		return minf(size.x / world.size.x, size.y / world.size.y)
+		return view.fit_zoom(size)
 
 	func fit() -> void:
-		zoom = _fit_zoom()
-		_center_on(LEONIDA_BOUNDS.get_center())
+		view.zoom = view.fit_zoom(size)
+		view.center_on(MapView.LEONIDA.get_center(), size)
 		queue_redraw()
 
-	## Centre the view on a game point at zoom times the fit zoom.
-	func zoom_to(game: Vector2, times: float) -> void:
-		zoom = clampf(_fit_zoom() * times, _fit_zoom() * 0.8, MAX_ZOOM)
-		_center_on(game)
+	## Centre on a game point at an absolute zoom (screen px per metre).
+	func show_at(game: Vector2, z: float) -> void:
+		if _fly and _fly.is_valid():
+			_fly.kill()
+		view.zoom = view.clamp_zoom(z, size)
+		view.center_on(game, size)
 		queue_redraw()
 
-	## Glide to a game point at an absolute zoom: zoom changes in log space so it feels even.
+	## Glide to a game point: zoom changes in log space so it feels even.
 	func fly_to(game: Vector2, target_zoom: float, seconds := 0.6) -> void:
 		if _fly and _fly.is_valid():
 			_fly.kill()
-		var from_zoom := zoom
-		var from_center := _to_game(size * 0.5)
-		target_zoom = clampf(target_zoom, _fit_zoom() * 0.8, MAX_ZOOM)
+		var from_zoom := view.zoom
+		var from_center := view.to_game(size * 0.5)
+		target_zoom = view.clamp_zoom(target_zoom, size)
 		_fly = create_tween()
 		_fly.tween_method(func(t: float):
 			var e := t * t * (3.0 - 2.0 * t)
-			zoom = exp(lerpf(log(from_zoom), log(target_zoom), e))
-			_center_on(from_center.lerp(game, e))
+			view.zoom = exp(lerpf(log(from_zoom), log(target_zoom), e))
+			view.center_on(from_center.lerp(game, e), size)
 			_moving_until = Time.get_ticks_msec() + 250
 			queue_redraw(), 0.0, 1.0, seconds)
 
-	## Screen px per game metre at the current zoom.
-	func px_per_metre() -> float:
-		return zoom * AreaIndex.MAP_AX
-
-	func _center_on(game: Vector2) -> void:
-		origin = _projection * AreaIndex.game_to_map(game.x, game.y) - size * 0.5 / zoom
-
-	func _map_rect(bounds: Rect2) -> Rect2:
-		var nw := AreaIndex.game_to_map(bounds.position.x, bounds.end.y)
-		var se := AreaIndex.game_to_map(bounds.end.x, bounds.position.y)
-		return Rect2(nw, se - nw)
-
-	func _poster_to_screen(poster: Vector2) -> Vector2:
-		return (_projection * poster - origin) * zoom
-
 	func _to_screen(game: Vector2) -> Vector2:
-		return _poster_to_screen(AreaIndex.game_to_map(game.x, game.y))
+		return view.to_screen(game)
 
 	func _to_game(screen: Vector2) -> Vector2:
-		return AreaIndex.map_to_game(_projection.affine_inverse() * (screen / zoom + origin))
+		return view.to_game(screen)
 
-	## The ground under what is drawn at a screen point: roofs resolve to their footprint.
 	func _pick_game(screen: Vector2) -> Vector2:
-		var game := _to_game(screen)
-		if px_per_metre() < PICK_SHIFT_MIN_PX_PER_M:
-			return game
-		var hit := tiles.pick(game)
-		if hit.is_empty():
-			return game
-		return game - tiles.roof_shift * float(hit.height)
+		return view.ground_at(screen, tiles)
 
 	## Placement id under a screen point (0 for ground or water).
 	func pick_id(screen: Vector2) -> int:
-		return int(tiles.pick(_to_game(screen)).get("id", 0))
+		return int(tiles.pick(view.to_game(screen)).get("id", 0))
 
 	func _notification(what: int) -> void:
-		if what == NOTIFICATION_RESIZED and zoom < _fit_zoom():
+		if what == NOTIFICATION_RESIZED and view.zoom < view.fit_zoom(size):
 			fit()
 
 	func _process(_dt: float) -> void:
@@ -632,10 +598,8 @@ class _Map extends Control:
 			if mb.pressed and (mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN):
 				if _fly and _fly.is_valid():
 					_fly.kill()
-				var before := _to_game(mb.position)
 				var f := 1.2 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.2
-				zoom = clampf(zoom * f, _fit_zoom() * 0.8, MAX_ZOOM)
-				origin = _projection * AreaIndex.game_to_map(before.x, before.y) - mb.position / zoom
+				view.zoom_about(mb.position, view.zoom * f, size)
 				_moving_until = Time.get_ticks_msec() + 250
 				queue_redraw()
 				accept_event()
@@ -661,36 +625,27 @@ class _Map extends Control:
 				moved.emit(false)
 				queue_redraw()
 			elif _drag == "pan":
-				origin -= (mm.position - _last) / zoom
+				view.pan(mm.position - _last)
 				_last = mm.position
 				_moving_until = Time.get_ticks_msec() + 250
 				queue_redraw()
 
-	## Game-metre box covering the visible screen.
-	func _visible_game_rect() -> Rect2:
-		var r := Rect2(_to_game(Vector2.ZERO), Vector2.ZERO)
-		for p in [Vector2(size.x, 0), Vector2(0, size.y), size]:
-			r = r.expand(_to_game(p))
-		return r.grow(8.0 / maxf(px_per_metre(), 1e-4))
-
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), tiles.ocean if tiles.ok else Color("0b2a33"))
-		draw_set_transform_matrix(_canvas_projection())
-		if not tiles.ok:
-			if tex != null:
-				draw_texture_rect(tex, _map_rect(LEONIDA_BOUNDS), false)
-		else:
+		draw_set_transform_matrix(view.canvas())
+		if tiles.ok:
 			_draw_tiles()
+		elif tex != null:
+			draw_texture_rect(tex, MapView.plane_rect(MapView.LEONIDA), false)
 		draw_set_transform_matrix(Transform2D.IDENTITY)
-		var c := _to_screen(center)
-		var r := radius * AreaIndex.MAP_AX * zoom
+		var c := view.to_screen(center)
 		var outline := PackedVector2Array()
 		for step in 97:
-			outline.append(_to_screen(center + Vector2.from_angle(TAU * step / 96.0) * radius))
+			outline.append(view.to_screen(center + Vector2.from_angle(TAU * step / 96.0) * radius))
 		draw_colored_polygon(outline.slice(0, 96), Color(1.0, 0.24, 0.65, 0.13))
 		draw_polyline(outline, UITheme.ACCENT, 2.0, true)
 		_draw_compass()
-		if r < 14.0:
+		if radius * view.zoom < 14.0:
 			## Too small to see when zoomed out: a pin over the spot.
 			draw_line(c, c + Vector2(0, -22), UITheme.ACCENT, 2.0, true)
 			draw_circle(c + Vector2(0, -26), 6.0, UITheme.ACCENT)
@@ -702,31 +657,29 @@ class _Map extends Control:
 	## Visible tiles at the level matching the zoom. A tile that is still loading is covered by the
 	## matching part of its closest loaded ancestor, so the map never shows holes while streaming.
 	func _draw_tiles() -> void:
-		var view := _visible_game_rect()
-		var level := tiles.level_for(1.0 / maxf(px_per_metre(), 1e-6))
-		## Coarse levels first: they are the fallback under everything and cheap to keep.
+		var seen := view.visible_game_rect(size)
+		var level := tiles.level_for(1.0 / maxf(view.zoom, 1e-6))
+		## The island-wide levels are the fallback under everything and cheap to keep.
 		for z in range(0, mini(level, 2) + 1):
-			for t in tiles.tiles_in(z, view):
+			for t in tiles.tiles_in(z, seen):
 				tiles.request(z, t.x, t.y, true)
 		var prefetch := maxi(level - 2, 0)
-		for t in tiles.tiles_in(prefetch, view):
+		for t in tiles.tiles_in(prefetch, seen):
 			tiles.request(prefetch, t.x, t.y)
-		var centre_game := _to_game(size * 0.5)
-		var wanted := tiles.tiles_in(level, view)
-		## Nearest the view centre first.
+		var mid := view.to_game(size * 0.5)
+		var wanted := tiles.tiles_in(level, seen)
 		wanted.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
-			return tiles.tile_rect(level, a.x, a.y).get_center().distance_squared_to(centre_game) \
-				< tiles.tile_rect(level, b.x, b.y).get_center().distance_squared_to(centre_game))
+			return tiles.tile_rect(level, a.x, a.y).get_center().distance_squared_to(mid) \
+				< tiles.tile_rect(level, b.x, b.y).get_center().distance_squared_to(mid))
 		for t in wanted:
 			if not tiles.has_tile(level, t.x, t.y):
 				continue
-			var rect := _map_rect(tiles.tile_rect(level, t.x, t.y))
+			var rect := MapView.plane_rect(tiles.tile_rect(level, t.x, t.y))
 			var own := tiles.texture(level, t.x, t.y)
 			if own != null:
 				draw_texture_rect(own, rect, false)
 				continue
 			tiles.request(level, t.x, t.y)
-			## Closest loaded ancestor, cropped to this tile.
 			var ax: int = t.x
 			var ay: int = t.y
 			for up in range(1, level + 1):
@@ -737,24 +690,18 @@ class _Map extends Control:
 					continue
 				var span := 1 << up
 				var part := float(tiles.tile_px) / span
-				var src := Rect2((t.x - ax * span) * part, (t.y - ay * span) * part, part, part)
-				draw_texture_rect_region(parent, rect, src)
+				draw_texture_rect_region(parent, rect, Rect2((t.x - ax * span) * part, (t.y - ay * span) * part, part, part))
 				break
-
-	func _canvas_projection() -> Transform2D:
-		return Transform2D(_projection.x * zoom, _projection.y * zoom, -origin * zoom)
 
 	func _draw_compass() -> void:
 		var at := Vector2(size.x - 29, size.y - 31)
-		var north := (-_projection.y).normalized()
+		var north := (view.to_screen(Vector2(0, 100)) - view.to_screen(Vector2.ZERO)).normalized()
 		draw_circle(at, 20, Color(0.04, 0.10, 0.13, 0.83), true, -1, true)
 		draw_line(at - north * 8, at + north * 9, Color.WHITE, 1.5, true)
-		var label := at + north * 14 + Vector2(-4, 4)
-		draw_string(get_theme_default_font(), label, "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color.WHITE)
+		draw_string(get_theme_default_font(), at + north * 14 + Vector2(-4, 4), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color.WHITE)
 
 	func _draw_scale() -> void:
-		var axis := _projection.affine_inverse().x
-		var px_per_m := zoom / Vector2(axis.x / AreaIndex.MAP_AX, axis.y / AreaIndex.MAP_AY).length()
+		var px_per_m := view.px_per_metre_x()
 		var metres := 10.0
 		for m in [5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0]:
 			metres = m

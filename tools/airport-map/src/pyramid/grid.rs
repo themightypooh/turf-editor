@@ -10,10 +10,20 @@ pub const TILE_PX: usize = 512;
 pub const ZMAX: u32 = 7;
 pub const MAX_MPP: f64 = 0.5;
 
-/// Inverse projection of pure vertical rise (game XY metres per metre of
-/// height): a point h metres above its base is drawn at xy + ROOF_SHIFT * h.
-/// Same constant as the picker's AIRPORT_ROOF_SHIFT.
-pub const ROOF_SHIFT: [f64; 2] = [0.4213, 0.9925];
+/// The picker's view: the north-up map plane turned by HEADING_DEG, then
+/// squashed vertically by PITCH_SCALE (the sine of the camera elevation).
+/// Both go into manifest.json; the picker reads them from there.
+pub const HEADING_DEG: f64 = -23.0;
+pub const PITCH_SCALE: f64 = 0.68;
+
+/// Game XY metres per metre of height: a point h metres above its base is
+/// drawn at xy + roof_shift() * h, which the view shows straight up. Picking
+/// subtracts the same shift.
+pub fn roof_shift() -> [f64; 2] {
+    let a = HEADING_DEG.to_radians();
+    let r = (1.0 - PITCH_SCALE * PITCH_SCALE).sqrt() / PITCH_SCALE;
+    [-a.sin() * r, a.cos() * r]
+}
 
 pub fn mpp(z: u32) -> f64 {
     MAX_MPP * f64::from(1u32 << (ZMAX - z))
@@ -61,6 +71,15 @@ mod tests {
         assert_eq!(cols(0), 1);
         assert_eq!(rows(0), 1);
         assert_eq!(bounds(ZMAX, 0, 0), [-10240.0, 9984.0, -9984.0, 10240.0]);
+    }
+
+    #[test]
+    fn roof_shift_is_vertical_in_the_view() {
+        let [sx, sy] = roof_shift();
+        assert!((sx - 0.4213).abs() < 1e-3 && (sy - 0.9925).abs() < 1e-3);
+        // Screen x of a pure rise is zero: cos(a)*x + sin(a)*y over the north-up plane (x, -y).
+        let a = HEADING_DEG.to_radians();
+        assert!((a.cos() * sx + a.sin() * sy).abs() < 1e-12);
     }
 
     #[test]

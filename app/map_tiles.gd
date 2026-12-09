@@ -12,10 +12,10 @@ const UPLOAD_BUDGET_USEC := 2500
 const MAX_PICK_TILES := 24
 
 var ok := false
+var manifest := {}
 var zmax := 7
 var tile_px := 512
 var bounds := Rect2()          # game metres: position = (west, south)
-var roof_shift := Vector2(0.4213, 0.9925)
 var ocean := Color("1b4f67")
 var _present: Array = []       # per level: Dictionary "x_y" -> true
 var _tex := {}                 # "z/x_y" -> [Texture2D, last_used_frame]
@@ -34,13 +34,12 @@ func _init() -> void:
 	var m = JSON.parse_string(text) if text != "" else null
 	if typeof(m) != TYPE_DICTIONARY:
 		return
+	manifest = m
 	zmax = int(m.get("zmax", 7))
 	tile_px = int(m.get("tile_px", 512))
 	var b: Array = m.get("bounds", [])
 	if b.size() == 4:
 		bounds = Rect2(float(b[0]), float(b[1]), float(b[2]) - float(b[0]), float(b[3]) - float(b[1]))
-	var rs: Array = m.get("roof_shift", [0.4213, 0.9925])
-	roof_shift = Vector2(float(rs[0]), float(rs[1]))
 	var o: Array = m.get("ocean_rgb", [27, 79, 103])
 	ocean = Color8(int(o[0]), int(o[1]), int(o[2]))
 	_present.resize(zmax + 1)
