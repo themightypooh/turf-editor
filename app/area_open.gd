@@ -61,6 +61,9 @@ func _ready() -> void:
 	var go := UITheme.button("Find", "", "Find a model, interior or coordinates and jump the map there")
 	go.pressed.connect(_search)
 	top.add_child(go)
+	var overview := UITheme.button("Leonida overview", "", "Back to the whole map of Leonida (keeps the circle where it is)")
+	overview.pressed.connect(_show_overview)
+	top.add_child(overview)
 	var airport := UITheme.button("Airport preview", "", "Jump to the custom map of the airport's north terminal")
 	airport.pressed.connect(_jump_to_airport)
 	top.add_child(airport)
@@ -178,6 +181,11 @@ func _close() -> void:
 
 
 ## ---------------------------------------------------------------- picking
+func _show_overview() -> void:
+	_map.fit()
+	_refresh_readout()
+
+
 func _jump_to_airport() -> void:
 	_list.hide()
 	_focus_id = ""

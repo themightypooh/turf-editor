@@ -347,14 +347,27 @@ pub fn classify(
             };
             member_of_mesh.insert(mesh.name.clone(), member);
         }
-        let (data, gltf, binary_offset) = read_glb(&folder.join("model.glb"))?;
+        // One unreadable or unusual export is recorded as a reject; it never aborts the run.
+        let reject_all = |rejects: &mut Vec<Reject>, reason: String| rejects.push(Reject {
+            resource: resource.to_string(), member: String::new(), reason,
+            dx: 0.0, dz: 0.0, dy: 0.0, up_area: 0.0, top_up_area: 0.0, triangles: 0,
+        });
+        let (data, gltf, binary_offset) = match read_glb(&folder.join("model.glb")) {
+            Ok(glb) => glb,
+            Err(e) => {
+                reject_all(&mut rejects, format!("unreadable model.glb: {e}"));
+                continue;
+            }
+        };
         if gltf.nodes.iter().any(|node| {
             node.matrix.is_some() || node.translation.is_some()
                 || node.rotation.is_some() || node.scale.is_some()
         }) {
-            return Err(invalid(format!("Unexpected local node transform in {resource}")).into());
+            reject_all(&mut rejects, "local node transform (not supported by the flat GLB reader)".to_string());
+            continue;
         }
         let mut stats: BTreeMap<String, MemberStats> = BTreeMap::new();
+        let mut geometry_error: Option<String> = None;
         let mut member_meshes: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         // sixng writes one node per mesh with node.name == mesh record name.
         for node in &gltf.nodes {
@@ -366,9 +379,16 @@ pub fn classify(
                 max: [f64::NEG_INFINITY; 3],
                 ..Default::default()
             });
-            visit_mesh_faces(&gltf, &data[binary_offset..], mesh_index, |triangle, _| {
+            if let Err(e) = visit_mesh_faces(&gltf, &data[binary_offset..], mesh_index, |triangle, _| {
                 entry.add_triangle(triangle);
-            })?;
+            }) {
+                geometry_error = Some(format!("unreadable mesh {node_name}: {e}"));
+                break;
+            }
+        }
+        if let Some(reason) = geometry_error {
+            reject_all(&mut rejects, reason);
+            continue;
         }
         for (member, stat) in &stats {
             // Local axes: dx = x extent, dz = z extent (world plane), dy = height.
@@ -531,5 +551,32 @@ pub fn classify(
     let mut writer = BufWriter::new(File::create(rejects_out)?);
     serde_json::to_writer(&mut writer, &rejects)?;
     writer.flush()?;
+    Ok(())
+}
+
+
+/// Merge two wide-structure rasters from --classify (same 8 m lattice): the
+/// higher roof wins per sample, so split classify runs combine exactly.
+pub fn combine_rasters(a: &Path, b: &Path, out: &Path) -> Result<()> {
+    let (ra, rb) = (fs::read(a)?, fs::read(b)?);
+    if ra.len() != rb.len() || ra.len() % 7 != 0 {
+        return Err(invalid("Rasters differ in size or are not wide-structure rasters").into());
+    }
+    let npix = ra.len() / 7;
+    let top = |r: &[u8], i: usize| f32::from_le_bytes(r[i * 4..i * 4 + 4].try_into().unwrap());
+    let mut merged = ra.clone();
+    let mut from_b = 0usize;
+    for i in 0..npix {
+        let (za, zb) = (top(&ra, i), top(&rb, i));
+        if zb.is_finite() && (!za.is_finite() || zb > za) {
+            merged[i * 4..i * 4 + 4].copy_from_slice(&rb[i * 4..i * 4 + 4]);
+            let o = npix * 4 + i * 3;
+            merged[o..o + 3].copy_from_slice(&rb[o..o + 3]);
+            from_b += 1;
+        }
+    }
+    let covered = (0..npix).filter(|&i| top(&merged, i).is_finite()).count();
+    fs::write(out, &merged)?;
+    println!("combine-rasters: {covered} pixels covered ({from_b} taken from the second raster)");
     Ok(())
 }

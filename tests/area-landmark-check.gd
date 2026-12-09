@@ -1,8 +1,9 @@
-## Run with Godot --headless --path src/roomeditor-native --script res://tests/area-landmark-check.gd
+## Run with Godot --headless --path . --script res://tests/area-landmark-check.gd
+## Rooms go under TURF_CHECK_DIR when set, else user://area-landmark-check.
 ## Coordinate fixtures come from sixng placements on the original map resources.
 extends SceneTree
 
-const OUT := "C:/Users/themi/AIScratch/mod-platform/airport-map/coverage"
+var OUT := OS.get_environment("TURF_CHECK_DIR") if OS.has_environment("TURF_CHECK_DIR") else ProjectSettings.globalize_path("user://area-landmark-check")
 const RADIUS := 20.0
 const TOLERANCE := 0.02
 const ANCHORS := [

@@ -87,16 +87,50 @@ fn shade(grid: &Grid, heights: &Heights, water: Option<&Heights>, x: u32, y: u32
 }
 
 pub(crate) fn render(primary: &Path, fallbacks: &[impl AsRef<Path>]) -> Result<RgbaImage> {
-    render_layers(primary, fallbacks, None, None)
+    render_layers(primary, fallbacks, None, None, None)
 }
 
 /// Render terrain with an optional authoritative water tile (same lattice)
 /// and an optional wide-zoom structure layer (manifest + sixng export root).
+/// Road coverage (one byte per terrain sample, non-zero = road surface from
+/// the navmesh export) as a muted asphalt tone over land, never over water.
+const ROAD: [u8; 3] = [112, 114, 112];
+
+fn read_roads(path: &Path, samples: usize) -> Result<Vec<u8>> {
+    let raw = fs::read(path)?;
+    if raw.len() != samples {
+        return Err(invalid(format!("Road coverage {} has {} samples, the tile has {samples}", path.display(), raw.len())).into());
+    }
+    Ok(raw)
+}
+
+fn paint_roads(image: &mut RgbaImage, heights: &Heights, water: Option<&Heights>, roads: &[u8]) -> usize {
+    let w = image.width();
+    let mut painted = 0usize;
+    for (i, &r) in roads.iter().enumerate() {
+        let (x, y) = (i as u32 % w, i as u32 / w);
+        if r == 0 || heights[(x, y)][0] == 0 {
+            continue;
+        }
+        if let Some(water) = water {
+            if water[(x, y)][0] != 0 && water[(x, y)][0] >= heights[(x, y)][0] {
+                continue;
+            }
+        }
+        let p = image[(x, y)];
+        let [r2, g2, b2] = mix([p[0], p[1], p[2]], ROAD, 0.7);
+        image.put_pixel(x, y, Rgba([r2, g2, b2, p[3]]));
+        painted += 1;
+    }
+    painted
+}
+
 pub(crate) fn render_layers(
     primary: &Path,
     fallbacks: &[impl AsRef<Path>],
     water_dir: Option<&Path>,
     structures: Option<&Path>,
+    roads: Option<&Path>,
 ) -> Result<RgbaImage> {
     let (grid, heights) = merged_heights(primary, fallbacks)?;
     let water = match water_dir {
@@ -110,6 +144,10 @@ pub(crate) fn render_layers(
         None => None,
     };
     let mut image = shaded_image(&grid, &heights, water.as_ref());
+    if let Some(path) = roads {
+        let mask = read_roads(path, (heights.width() * heights.height()) as usize)?;
+        println!("roads: {} pixels painted", paint_roads(&mut image, &heights, water.as_ref(), &mask));
+    }
     if let Some(bin) = structures {
         paint_wide_structures(&mut image, &grid, &heights, bin)?;
     }
@@ -211,6 +249,7 @@ pub(crate) fn landmark(
     out: &Path,
     fallbacks: &[impl AsRef<Path>],
     surfaces: Option<(&Path, &Path)>,
+    roads: Option<&Path>,
 ) -> Result<()> {
     let (grid, heights) = merged_heights(primary, fallbacks)?;
     let [west, south, east, north] = grid.bounds;
@@ -277,6 +316,20 @@ pub(crate) fn landmark(
                 }
             }
         }
+    }
+    // Road coverage is baked on the art lattice itself (0.25 m over the landmark bounds).
+    if let Some(path) = roads {
+        let mask = read_roads(path, (WIDTH * HEIGHT) as usize)?;
+        let mut painted = 0usize;
+        for (i, &r) in mask.iter().enumerate() {
+            let (x, y) = (i as u32 % WIDTH, i as u32 / WIDTH);
+            if r != 0 && ground_z[i].is_finite() {
+                let Rgb(p) = art[(x, y)];
+                art.put_pixel(x, y, Rgb(mix(p, ROAD, 0.7)));
+                painted += 1;
+            }
+        }
+        println!("seashell roads: {painted} pixels painted");
     }
     if let Some((surface_manifest, surface_root)) = surfaces {
         paint_surfaces(&mut art, &mut ground_z, west, north, surface_manifest, surface_root)?;

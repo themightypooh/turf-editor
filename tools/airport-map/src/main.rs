@@ -651,14 +651,18 @@ fn main() -> Result<()> {
             "--seashell-art" => {
                 if args.len() < 5 {
                     return Err(invalid(
-                        "Usage: turf-airport-map --seashell-art <height-tile-dir> <placements.json> <sixng-root> <output-dir> [<fallback-tile-dir> ...] [--surfaces <manifest> <sixng-root>]",
+                        "Usage: turf-airport-map --seashell-art <height-tile-dir> <placements.json> <sixng-root> <output-dir> [<fallback-tile-dir> ...] [--surfaces <manifest> <sixng-root>] [--roads <coverage.bin>]",
                     ).into());
                 }
                 let mut fallbacks: Vec<PathBuf> = Vec::new();
                 let mut surfaces: Option<(PathBuf, PathBuf)> = None;
+                let mut roads: Option<PathBuf> = None;
                 let mut i = 5;
                 while i < args.len() {
-                    if args[i].to_str() == Some("--surfaces") {
+                    if args[i].to_str() == Some("--roads") && i + 1 < args.len() {
+                        roads = Some(args[i + 1].clone());
+                        i += 2;
+                    } else if args[i].to_str() == Some("--surfaces") {
                         if i + 2 >= args.len() {
                             return Err(invalid("--surfaces needs a manifest and a sixng root").into());
                         }
@@ -670,22 +674,27 @@ fn main() -> Result<()> {
                     }
                 }
                 let surfaces_ref = surfaces.as_ref().map(|(a, b)| (a.as_path(), b.as_path()));
-                return terrain_art::landmark(&args[1], &args[2], &args[3], &args[4], &fallbacks, surfaces_ref);
+                return terrain_art::landmark(&args[1], &args[2], &args[3], &args[4], &fallbacks, surfaces_ref, roads.as_deref());
             }
             "--overview-terrain-art" => {
                 if args.len() < 3 {
                     return Err(invalid(
-                        "Usage: turf-airport-map --overview-terrain-art <height-tile-dir> <output.png> [--water <tile-dir>] [--structures <manifest> <sixng-root>] [<fallback-tile-dir> ...]",
+                        "Usage: turf-airport-map --overview-terrain-art <height-tile-dir> <output.png> [--water <tile-dir>] [--roads <coverage.bin>] [--structures <wide-raster.bin>] [<fallback-tile-dir> ...]",
                     ).into());
                 }
                 let mut fallbacks: Vec<PathBuf> = Vec::new();
                 let mut water: Option<PathBuf> = None;
+                let mut roads: Option<PathBuf> = None;
                 let mut structures: Option<(PathBuf, PathBuf)> = None;
                 let mut i = 3;
                 while i < args.len() {
                     match args[i].to_str() {
                         Some("--water") if i + 1 < args.len() => {
                             water = Some(args[i + 1].clone());
+                            i += 2;
+                        }
+                        Some("--roads") if i + 1 < args.len() => {
+                            roads = Some(args[i + 1].clone());
                             i += 2;
                         }
                         Some("--structures") if i + 1 < args.len() => {
@@ -700,7 +709,7 @@ fn main() -> Result<()> {
                 }
                 let structures_ref = structures.as_ref().map(|(a, _)| a.as_path());
                 let map = terrain_art::render_layers(
-                    &args[1], &fallbacks, water.as_deref(), structures_ref,
+                    &args[1], &fallbacks, water.as_deref(), structures_ref, roads.as_deref(),
                 )?;
                 map.save(&args[2])?;
                 return Ok(());
@@ -724,6 +733,12 @@ fn main() -> Result<()> {
                     &args[1], &args[2], &args[3], &args[4], &args[5],
                     args.get(6).map(PathBuf::as_path),
                 );
+            }
+            "--combine-rasters" => {
+                if args.len() != 4 {
+                    return Err(invalid("Usage: turf-airport-map --combine-rasters <a.bin> <b.bin> <out.bin>").into());
+                }
+                return structures::combine_rasters(&args[1], &args[2], &args[3]);
             }
             "--ray-check" => {
                 if args.len() != 6 {

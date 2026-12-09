@@ -110,10 +110,58 @@ func run() -> void:
 	mouse_button(map, MOUSE_BUTTON_LEFT, at, true)
 	mouse_button(map, MOUSE_BUTTON_LEFT, at, false)
 	check(map.center.distance_to(OPEN_POINT) < 0.02, "left click selects the intended airport spot")
+	var size_buttons := {}
 	for button in picker._readout.get_parent().get_children():
-		if button is Button and button.text == "S":
-			button.set_pressed_no_signal(true)
-			button.pressed.emit()
+		if button is Button and button.toggle_mode:
+			size_buttons[button.text] = button
+	for size in picker.SIZES:
+		var button: Button = size_buttons.get(str(size[0]))
+		if button == null:
+			check(false, "size button %s exists" % size[0])
+			continue
+		button.set_pressed_no_signal(true)
+		button.pressed.emit()
+		check(is_equal_approx(picker._radius, float(size[1])) and is_equal_approx(map.radius, float(size[1])),
+			"size button %s sets a %d m circle" % [size[0], int(size[1])])
+
+	## Left drag moves the circle with the cursor and lands where it is released.
+	var drag_from := at
+	var drag_to := at + Vector2(30, -20)
+	mouse_button(map, MOUSE_BUTTON_LEFT, drag_from, true)
+	var move := InputEventMouseMotion.new()
+	move.position = drag_to
+	map._gui_input(move)
+	mouse_button(map, MOUSE_BUTTON_LEFT, drag_to, false)
+	check(map.center.distance_to(map._pick_game(drag_to)) < 0.02 and map.center.distance_to(OPEN_POINT) > 1.0,
+		"left drag moves the circle to the release point")
+
+	## Middle drag pans like right drag: the view moves, the circle does not.
+	var placed := map.center
+	var origin_before: Vector2 = map.origin
+	mouse_button(map, MOUSE_BUTTON_MIDDLE, at, true)
+	var pan := InputEventMouseMotion.new()
+	pan.position = at + Vector2(-60, 35)
+	map._gui_input(pan)
+	mouse_button(map, MOUSE_BUTTON_MIDDLE, pan.position, false)
+	check(map.center == placed and map.origin != origin_before, "middle drag pans without moving the circle")
+
+	## Leonida overview: back to the whole map, circle kept.
+	picker._show_overview()
+	check(is_equal_approx(map.zoom, map._fit_zoom()) and map.center == placed,
+		"Leonida overview fits the whole map and keeps the circle")
+	var overview_button := false
+	for button in picker.find_children("*", "Button", true, false):
+		overview_button = overview_button or (button as Button).text == "Leonida overview"
+	check(overview_button, "Open area shows a Leonida overview button")
+
+	## Back to the intended spot for the detailed Open below.
+	picker._jump_to_airport()
+	tile = map._airport_poster_rect()
+	at = map._poster_to_screen(tile.position + OPEN_PIXEL * tile.size / image_size)
+	mouse_button(map, MOUSE_BUTTON_LEFT, at, true)
+	mouse_button(map, MOUSE_BUTTON_LEFT, at, false)
+	size_buttons["S"].set_pressed_no_signal(true)
+	size_buttons["S"].pressed.emit()
 	await capture(shots, "airport-picker.png")
 
 	picker._set_radius(80.0)
@@ -138,8 +186,9 @@ func run() -> void:
 	shell.add_child(ui)
 	var error = ui.open_room(opened[0])
 	check(error == "" and ui.ed.doc.n > 0, "detailed room opened with %d slots" % ui.ed.doc.n)
-	for attempt in 300:
-		if ui.ed.models.done >= ui.ed.models.total:
+	## Wait for the game meshes the room needs (fetched in the background) and the editor to load them.
+	for attempt in 3000:
+		if not is_instance_valid(AreaFetch.live) and not ui.ed.models.busy() and ui.ed.models.done >= ui.ed.models.total:
 			break
 		await create_timer(0.2).timeout
 	var rendered := 0
@@ -149,8 +198,10 @@ func run() -> void:
 		if ui.ed.models.templates.get(model) != null:
 			rendered += 1
 			has_terminal_mesh = has_terminal_mesh or model == "ap_07_nterminalc01"
-	check(has_terminal_mesh, "terminal uses an editor mesh (%d of %d slots have meshes)" % [rendered, ui.ed.doc.n])
+	check(has_terminal_mesh, "terminal uses an editor mesh")
+	check(rendered == ui.ed.doc.n, "every object in the 80 m room has a real mesh (%d of %d)" % [rendered, ui.ed.doc.n])
 	await create_timer(0.6).timeout
 	await capture(shots, "airport-editor.png")
+	print("AIRPORT-PREVIEW-CHECK ", "PASS" if failures == 0 else "FAIL (%d)" % failures)
 	quit(1 if failures else 0)
 
