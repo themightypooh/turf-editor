@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 /// Bump when the look changes: every tile re-renders.
-const RENDER_VERSION: u32 = 1;
+const RENDER_VERSION: u32 = 2;
 pub const OCEAN_RGB: [u8; 3] = [27, 79, 103];
 
 struct Options {
@@ -236,8 +236,18 @@ pub fn cmd_build(args: &[PathBuf]) -> Result<()> {
     // 1. Placements.
     let t = Instant::now();
     let table = placements::build(area, opt.min_reach)?;
+    // Everything that can reach a rendered tile: the tiles touching the region, plus the margin.
+    let reach = {
+        let mut r = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        for (x, y) in grid::tiles_touching(opt.region) {
+            let b = grid::bounds(ZMAX, x, y);
+            r = [r[0].min(b[0]), r[1].min(b[1]), r[2].max(b[2]), r[3].max(b[3])];
+        }
+        let m = render::MARGIN_M;
+        [r[0] - m, r[1] - m, r[2] + m, r[3] + m]
+    };
     let in_region: Vec<&Placement> = table.placements.iter()
-        .filter(|p| overlaps(p.footprint(), opt.region))
+        .filter(|p| overlaps(p.footprint(), reach))
         .collect();
     let terrain = in_region.iter().filter(|p| p.kind == Kind::Terrain).count();
     println!("placements: {} in region ({} terrain, {} structures) in {:.1}s",
@@ -304,17 +314,18 @@ pub fn cmd_build(args: &[PathBuf]) -> Result<()> {
     let stats = Mutex::new((0usize, 0usize, 0usize, 0usize, 0usize, 0u64, 0u64, BTreeSet::<String>::new()));
     let new_state = Mutex::new(Vec::<(String, u64, bool)>::new());
     let tri_count = AtomicUsize::new(0);
+    let look_store = render::LookStore::default();
     for group in blocks.chunks(8) {
         group.par_iter().for_each(|tiles| {
             let mut placements: Vec<&Placement> = tiles.iter().flat_map(|t| by_tile.get(t).into_iter().flatten().copied()).collect();
             placements.sort_by_key(|p| p.pid);
             placements.dedup_by_key(|p| p.pid);
             let mut resources = HashMap::new();
-            let (bins, bstats) = render::prepare_block(tiles, &placements, &cache_dir, &mut resources);
+            let (bins, looks, bstats) = render::prepare_block(tiles, &placements, &cache_dir, &look_store, &mut resources);
             drop(resources);
             tri_count.fetch_add(bstats.triangles, Ordering::Relaxed);
             let outs: Vec<_> = tiles.par_iter().zip(bins.par_iter()).map(|(&t, tris)| {
-                render::render_tile(t, tris, &quads, &fallback)
+                render::render_tile(t, tris, &looks, &quads, &fallback)
             }).collect();
             for out in outs {
                 let key = tile_name(ZMAX, out.x, out.y);

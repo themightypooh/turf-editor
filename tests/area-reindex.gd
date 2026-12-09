@@ -20,4 +20,15 @@ func run() -> void:
 		quit(1)
 		return
 	print("INDEX READY ", AreaIndex.load_index().size(), " placements in ", (Time.get_ticks_msec() - t0) / 1000, " s")
+	## The map build (tools/airport-map --map-build) needs model ids too; Open makes them on first use.
+	var t := AreaIndex.tools()
+	var relay := func(text: String, _d: int, _n: int): print("INDEX ", text)
+	err = AreaIndex.ensure_sixng_index(t, relay)
+	if err == "":
+		err = AreaIndex.ensure_full_index(t, relay)
+	if err != "":
+		print("INDEX FAIL ", err)
+		quit(1)
+		return
+	print("MODEL IDS ", AreaIndex.model_ids(AreaIndex.tools()).size())
 	quit(0)

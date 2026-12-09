@@ -123,7 +123,9 @@ fn linear_to_srgb(c: f64) -> f64 {
     if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
 }
 
-pub fn average_dds(path: &Path) -> Result<Avg> {
+/// Decode the first mip level no larger than `max_side` texels on its long
+/// side. Returns (width, height, row pitch in pixels, RGBA8, sRGB flag).
+pub fn decode_dds(path: &Path, max_side: usize) -> Result<(usize, usize, usize, Vec<u8>, bool)> {
     let data = fs::read(path)?;
     if data.is_empty() {
         return Err(invalid("Stub texture (already averaged elsewhere)").into());
@@ -140,10 +142,10 @@ pub fn average_dds(path: &Path) -> Result<Avg> {
     let level_bytes = |w: usize, h: usize| -> usize {
         if block_bytes == 0 { w * h * 4 } else { w.div_ceil(4) * h.div_ceil(4) * block_bytes }
     };
-    // Walk to the first level no larger than 32 texels on its long side.
+    // Walk to the first level no larger than max_side texels on its long side.
     let (mut w, mut h, mut at) = (width.max(1), height.max(1), offset);
     for _ in 1..mips {
-        if w.max(h) <= 32 {
+        if w.max(h) <= max_side {
             break;
         }
         at += level_bytes(w, h);
@@ -197,6 +199,11 @@ pub fn average_dds(path: &Path) -> Result<Avg> {
             }
         }
     }
+    Ok((w, h, bw, rgba, srgb))
+}
+
+pub fn average_dds(path: &Path) -> Result<Avg> {
+    let (w, h, bw, rgba, srgb) = decode_dds(path, 32)?;
     let (mut sum, mut weight, mut alpha) = ([0.0f64; 3], 0.0f64, 0.0f64);
     let mut count = 0.0;
     for y in 0..h {

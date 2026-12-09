@@ -49,7 +49,7 @@ pub fn reduce_all(root: &Path, cache_dir: &Path, textures: &texavg::TexCache, de
     folders.par_iter().for_each(|folder| {
         let Some(offset) = folder_offset(folder) else { return };
         let mut stats = cache::ReduceStats::default();
-        let result = cache::reduce(folder, root, textures, &mut stats)
+        let result = cache::reduce(folder, root, cache_dir, textures, &mut stats)
             .and_then(|(_, res)| cache::write(&cache_dir.join(format!("{offset}.tmc")), &res));
         match result {
             Ok(()) => {
@@ -59,6 +59,7 @@ pub fn reduce_all(root: &Path, cache_dir: &Path, textures: &texavg::TexCache, de
                 t.skipped_prims += stats.skipped_prims;
                 t.missing_textures += stats.missing_textures;
                 t.node_transforms += stats.node_transforms;
+                t.missing_looks += stats.missing_looks;
             }
             Err(e) => failures.lock().unwrap().push((format!("levels.rpf@{offset}"), e.to_string())),
         }
