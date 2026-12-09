@@ -67,13 +67,13 @@ static func project_dir() -> String:
 	var exe_dir := OS.get_executable_path().get_base_dir()
 	if not OS.has_feature("editor"):
 		# Portable installs create their own rooms and library beside the executable.
-		# The local development exports live in their project's build or deliver folder.
+		# A development export in this repo's build folder shares the repo's rooms and library.
 		var parent := exe_dir.get_base_dir()
-		if exe_dir.get_file() in ["build", "deliver"] and DirAccess.dir_exists_absolute(parent.path_join("rooms")):
+		if exe_dir.get_file() == "build" and FileAccess.file_exists(parent.path_join("project.godot")):
 			return parent
 		return exe_dir
-	var here := ProjectSettings.globalize_path("res://").trim_suffix("/")
-	return here.get_base_dir().get_base_dir()
+	# Editor and script runs: the TURF repo itself (library/, rooms/ and library.cfg are git-ignored).
+	return ProjectSettings.globalize_path("res://").trim_suffix("/")
 
 
 static func rooms_dir() -> String:
@@ -287,7 +287,7 @@ func model_path(model: String) -> String:
 			return kp
 	if model_index.has(model):
 		return model_index[model]
-	var stand := project_dir().path_join("src").path_join("roomeditor-native").path_join("standins").path_join(model + ".glb")
+	var stand := project_dir().path_join("standins").path_join(model + ".glb")
 	if FileAccess.file_exists(stand):
 		return stand
 	return ""

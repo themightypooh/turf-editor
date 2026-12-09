@@ -2,3 +2,9 @@
 *.tmp
 exports/
 standins/
+library/
+rooms/
+models/
+library.cfg
+build/
+.tokensave/

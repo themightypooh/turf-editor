@@ -526,7 +526,7 @@ static func write_glb(path: String, m: Dictionary, png_bytes: PackedByteArray, m
 		mat["doubleSided"] = true
 
 	var j := {
-		"asset": {"version": "2.0", "generator": "mod-platform roomeditor-native"},
+		"asset": {"version": "2.0", "generator": "TURF"},
 		"scene": 0,
 		"scenes": [{"nodes": [0]}],
 		"nodes": [{"mesh": 0, "name": mesh_name}],
