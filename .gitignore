@@ -8,3 +8,4 @@ models/
 library.cfg
 build/
 .tokensave/
+source/map-inputs/

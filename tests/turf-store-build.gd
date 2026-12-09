@@ -1,6 +1,6 @@
 ## T.U.R.F. corner-store build harness. Drives the editor's own tools (Shape, Editor,
 ## Exterior) the same way the UI does. Run:
-##   Godot_console.exe --path src/roomeditor-native --script res://../../../AIScratch/mod-platform/turf-store/build_store.gd -- <stage>
+##   Godot_console.exe --path . --script res://tests/turf-store/build_store.gd -- <stage>
 ## Stages: shell | fitout | review
 extends SceneTree
 
