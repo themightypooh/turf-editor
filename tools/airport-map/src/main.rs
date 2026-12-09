@@ -650,6 +650,7 @@ fn main() -> Result<()> {
     if let Some(command) = args.first().and_then(|arg| arg.to_str()) {
         match command {
             "--map-reduce" => return pyramid::cmd_reduce(&args[1..]),
+            "--map-build" => return pyramid::build::cmd_build(&args[1..]),
             "--seashell-art" => {
                 if args.len() < 5 {
                     return Err(invalid(

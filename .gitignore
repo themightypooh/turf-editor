@@ -10,3 +10,4 @@ build/
 .tokensave/
 source/map-inputs/
 target/
+/map/
