@@ -3,7 +3,8 @@
 ## Args: -- <map px x> <map px y> <radius m>
 extends SceneTree
 
-const OUT := "C:/Users/themi/AIScratch/mod-platform/open-area/proof"
+## Screenshots go to TURF_SHOT_DIR (default: the user data folder).
+var OUT := OS.get_environment("TURF_SHOT_DIR") if OS.get_environment("TURF_SHOT_DIR") != "" else ProjectSettings.globalize_path("user://area-map-shot")
 
 
 func _initialize() -> void:

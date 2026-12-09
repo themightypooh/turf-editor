@@ -1082,64 +1082,137 @@ static func export_models(models: Array, progress := Callable(), on_chunk := Cal
 	DirAccess.make_dir_recursive_absolute(base)
 	var tmp := cache_dir().path_join("fetch")
 	DirAccess.make_dir_recursive_absolute(tmp)
-	var exported := 0
-	## Chunks: a small first one so meshes show at once, then up to WORKERS extractors at a time.
-	var chunks: Array = []
-	var size := 8
-	var i := 0
-	while i < want.size():
-		chunks.append(want.slice(i, i + size))
-		i += size
-		size = mini(size * 2, 24)
+	## One extractor run for the whole area: each start reloads the archive index (about 3 s) and two at
+	## once only fight over the disk, while one run already works on many models at a time (small ones are
+	## done within seconds). Models land while it goes on: the extractor appends one manifest line per
+	## finished model, and each poll shrinks and hands over whatever finished since the last one.
+	var runs: Array = [want]
+	var manifest := root.path_join("manifest.jsonl")
 	var claimed := {}
 	var lock := Mutex.new()
-	var running: Array = []
-	var done := 0
+	var landed_names := {}
+	var count := {"exported": 0, "done": 0}   # lambdas copy ints, so the counters live here
 	var no := 0
-	var first := true
-	while not chunks.is_empty() or not running.is_empty():
-		if stop.is_valid() and stop.call():
-			for r in running:
-				OS.kill(int(r.pid))
-			break
-		## The first chunk runs alone so it lands as fast as possible.
-		while not chunks.is_empty() and running.size() < (1 if first else FETCH_WORKERS):
-			var part: Array = chunks.pop_front()
-			no += 1
-			var r := _start_chunk(t, ids, root, tmp.path_join("ids_%d.txt" % no), part)
-			if r.is_empty():
-				done += part.size()
-				continue
-			running.append(r)
-		var finished: Array = []
-		for r in running:
-			if not OS.is_process_running(int(r.pid)):
-				finished.append(r)
-		if finished.is_empty():
-			OS.delay_msec(30)
-			continue
-		first = false
-		for r in finished:
-			running.erase(r)
-			var t_shrink := Time.get_ticks_msec()
-			var landed := _shrink_new(base, r.part, claimed, lock)
-			exported += landed.size()
-			done += r.part.size()
-			print("AREA chunk %d: sixng %.1f s, shrink %.1f s, %d landed" % [r.part.size(), (t_shrink - int(r.t0)) / 1000.0, (Time.get_ticks_msec() - t_shrink) / 1000.0, landed.size()])
-			if progress.is_valid():
-				progress.call("Getting models from the game: %d of %d..." % [done, want.size()])
-			if on_chunk.is_valid() and not landed.is_empty():
-				on_chunk.call(landed)
+	var stopped := false
+	var land := func(dirs: Array, names: Array) -> void:
+		var t_shrink := Time.get_ticks_msec()
+		_shrink_dirs(dirs, claimed, lock)
+		var fresh: Array = []
+		for n in names:
+			if not landed_names.has(n):
+				landed_names[n] = true
+				fresh.append(n)
+		count.exported += fresh.size()
+		count.done += fresh.size()
+		print("AREA landed %d (shrink %.1f s), %d of %d, at %.1f s" % [fresh.size(), (Time.get_ticks_msec() - t_shrink) / 1000.0, count.done, want.size(), (Time.get_ticks_msec() - started) / 1000.0])
+		if progress.is_valid():
+			progress.call("Getting models from the game: %d of %d..." % [count.done, want.size()])
+		if on_chunk.is_valid() and not fresh.is_empty():
+			on_chunk.call(fresh)
+	## A last pass for anything a run did not deliver (a start that failed, a model it skipped).
+	var retried := false
+	while not runs.is_empty() and not stopped:
+		var part: Array = runs.pop_front()
+		no += 1
+		var offset := FileAccess.get_size(manifest) if FileAccess.file_exists(manifest) else 0
+		var r := {}
+		for attempt in 3:
+			r = _start_chunk(t, ids, root, tmp.path_join("ids_%d.txt" % no), part)
+			if not r.is_empty():
+				break
+			OS.delay_msec(500)
+		if r.is_empty():
+			push_warning("AreaIndex: the extractor did not start for %d models" % part.size())
+		else:
+			var running := true
+			while running:
+				if stop.is_valid() and stop.call():
+					OS.kill(int(r.pid))
+					stopped = true
+					break
+				running = OS.is_process_running(int(r.pid))
+				var got := _read_manifest(manifest, offset)
+				offset = int(got.offset)
+				if not got.dirs.is_empty():
+					land.call(got.dirs, got.names)
+				elif running:
+					OS.delay_msec(100)
+			print("AREA run %d: %d models, sixng %.1f s, at %.1f s" % [no, part.size(), (Time.get_ticks_msec() - int(r.t0)) / 1000.0, (Time.get_ticks_msec() - started) / 1000.0])
+		if runs.is_empty() and not retried and not stopped:
+			retried = true
+			## Anything already on disk (an earlier session's export) lands now; the rest is asked for again.
+			var left: Array = []
+			for n in want:
+				if not landed_names.has(n):
+					left.append(n)
+			if not left.is_empty():
+				var have_now := meshed_models()
+				var on_disk: Array = left.filter(func(n): return have_now.has(n))
+				if not on_disk.is_empty():
+					land.call([], _shrink_new(base, on_disk, claimed, lock))
+				var again: Array = left.filter(func(n): return not have_now.has(n))
+				if not again.is_empty():
+					runs.append(again)
 	_drop_unused_textures(root)
 	var now := meshed_models()
 	var missing: Array = []
 	for name in want:
 		if not now.has(name):
 			missing.append(name)
-	return {"exported": exported, "missing": missing, "seconds": (Time.get_ticks_msec() - started) / 1000.0}
+	return {"exported": int(count.exported), "missing": missing, "seconds": (Time.get_ticks_msec() - started) / 1000.0}
 
 
-const FETCH_WORKERS := 4
+## New lines of the extractor's manifest from byte offset on: {offset, dirs, names} of finished models.
+## Only whole lines count (the extractor may be mid-write on the last one).
+static func _read_manifest(path: String, offset: int) -> Dictionary:
+	var out := {"offset": offset, "dirs": [], "names": []}
+	if not FileAccess.file_exists(path) or FileAccess.get_size(path) <= offset:
+		return out
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return out
+	f.seek(offset)
+	var bytes := f.get_buffer(f.get_length() - offset)
+	f = null
+	var cut := bytes.rfind(10)
+	if cut < 0:
+		return out
+	out.offset = offset + cut + 1
+	var root := path.get_base_dir()
+	for line in bytes.slice(0, cut).get_string_from_utf8().split("
+", false):
+		var e = JSON.parse_string(line)
+		if typeof(e) != TYPE_DICTIONARY or str(e.get("status", "")) != "ok":
+			continue
+		for file in e.get("files", []):
+			if str(file).ends_with("/model.glb"):
+				var dir := root.path_join(str(file).get_base_dir())
+				out.dirs.append(dir)
+				var sub := dir.get_file()
+				out.names.append(sub.left(sub.rfind("_")))
+				break
+	return out
+
+
+## Cut the textures of these model folders to editor size (see _shrink_new). Half the cores: the extractor
+## is still running beside it and needs the rest.
+static func _shrink_dirs(dirs: Array, claimed: Dictionary, lock: Mutex) -> void:
+	dirs = dirs.filter(func(d): return FileAccess.file_exists(str(d).path_join("model.json")))
+	if dirs.is_empty():
+		return
+	var full: Array = []
+	var task := WorkerThreadPool.add_group_task(func(k: int) -> void:
+		var dir: String = dirs[k]
+		PropLoader.drop_raw(dir)
+		var made := PropLoader.shrink_model(dir.path_join("model.glb"), claimed, lock)
+		lock.lock()
+		full.append_array(made)
+		lock.unlock(), dirs.size(), maxi(1, OS.get_processor_count() / 2), true, "area textures")
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	## Keep an empty file so the extractor treats the texture as written.
+	for p in full:
+		var fh := FileAccess.open(str(p), FileAccess.WRITE)
+		fh = null
 
 
 ## Start one extractor for these names. Returns {pid, part, t0}, or {} when nothing could start.

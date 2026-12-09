@@ -14,6 +14,8 @@ static var live: AreaFetch
 var room := ""
 var total := 0
 var got := 0
+## Every model name handed over so far: an editor that opens after the first ones landed asks for these again.
+var delivered: Array = []
 var _thread := Thread.new()
 var _stop := false
 
@@ -74,6 +76,7 @@ func _say(text: String) -> void:
 
 func _land(names: Array) -> void:
 	got += names.size()
+	delivered.append_array(names)
 	arrived.emit(room, names)
 
 

@@ -334,7 +334,7 @@ func open_room(dir: String) -> String:
 	ed.models.progress.connect(_on_model_progress)
 	var fetch := AreaFetch.for_room(ed.doc.work)
 	if fetch:
-		_area_fetch = Vector2i(0, fetch.total)
+		_area_fetch = Vector2i(fetch.got, fetch.total)
 		fetch.arrived.connect(func(_r, names: Array):
 			_area_fetch.x += names.size()
 			_refresh_load_card())

@@ -479,8 +479,8 @@ static func _wall_panel(m: Dictionary, poly: Array, y0: float, y1: float, reg: A
 						_tri(m, a, b, c, ua, ub, uc)
 			cz += 1.0
 		cx += 1.0
-	# Back face and edges, plain.
-	var mid := BuildKitExtTex._uv_in_region(0.5, 0.5, reg)
+	# Back face and edges, plain. Shell fins have no fixed region (reg is empty): use their first cell.
+	var mid := BuildKitExtTex._uv_in_region(0.5, 0.5, reg) if not reg.is_empty() 		else BuildKitExtTex._uv_in_region(0.5, 0.5, regf.call(floorf(minx)), RoomCreator.ATLAS, 0)
 	var n := poly.size()
 	for i in range(1, n - 1):
 		var a := Vector3(poly[0].x, y1, poly[0].y)

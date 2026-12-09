@@ -83,6 +83,10 @@ func setup(d: RoomDoc, world_root: Node3D) -> void:
 	var fetch := AreaFetch.for_room(doc.work)
 	if fetch:
 		fetch.arrived.connect(_on_area_models)
+		fetch.finished.connect(_on_area_fetch_finished)
+		## Models that landed before this editor existed: its folder scan may have caught them mid-write.
+		if not fetch.delivered.is_empty():
+			_on_area_models.call_deferred(doc.work, fetch.delivered.duplicate())
 	_save_timer = Timer.new()
 	_save_timer.one_shot = true
 	_save_timer.timeout.connect(func(): save(false))
@@ -320,6 +324,17 @@ func _on_area_models(room: String, names: Array) -> void:
 			objs[i].set_meta("loaded", false)
 	for m in fresh:
 		models.request(m)
+
+
+## The fetch is done: any object still without a mesh gets one more try, now that every file is complete.
+func _on_area_fetch_finished(room: String, _result: Dictionary) -> void:
+	var still := {}
+	for i in doc.n:
+		var m := str(objs[i].get_meta("model", ""))
+		if m != "" and models.templates.has(m) and models.templates[m] == null:   # tried and failed, not still loading
+			still[m] = true
+	if not still.is_empty():
+		_on_area_models(room, still.keys())
 
 
 func _on_model_ready(model: String) -> void:
