@@ -24,26 +24,6 @@ const F_ARCH_NAME := 0xE6E17F14
 ## Footprint radius when a model's definition lives outside the map blocks (the prop archives). Props are small.
 const PROP_RADIUS := 1.0
 
-## The map picture (Rockstar's public Leonida poster), built into TURF.exe.
-const MAP_IMAGE := "res://assets/map/leonida_map.jpg"
-## Game metres -> poster pixels. px = MAP_AX * x + MAP_BX, py = MAP_AY * y + MAP_BY (north up).
-## Fitted to map blocks whose places the poster names (see docs/AREA-MAP-2026-12-09.md).
-const MAP_AX := 0.18286
-const MAP_BX := 2062.9
-const MAP_AY := -0.18292
-const MAP_BY := 2067.7
-
-
-static func map_image_path() -> String:
-	return MAP_IMAGE
-
-
-static func game_to_map(x: float, y: float) -> Vector2:
-	return Vector2(MAP_AX * x + MAP_BX, MAP_AY * y + MAP_BY)
-
-
-static func map_to_game(p: Vector2) -> Vector2:
-	return Vector2((p.x - MAP_BX) / MAP_AX, (p.y - MAP_BY) / MAP_AY)
 ## Shop door from the nm_01b interior instance, used as the default search centre.
 const SHOP_DOOR := [-211.315, 2240.317, 2.102]
 const DEFAULT_RADIUS := 32.0

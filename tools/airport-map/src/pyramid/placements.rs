@@ -5,7 +5,6 @@
 //! and bin by tile before any geometry is loaded.
 
 use super::grid;
-use crate::overview::cell_and_detail;
 use crate::{Result, invalid};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -107,7 +106,6 @@ fn is_terrain_hd(name: &str) -> bool {
 fn structure_excluded(name: &str) -> bool {
     name.starts_with("prop_") || name.starts_with("veh_") || name.starts_with("veg_")
         || ["tree", "palm", "bush", "grass", "shrub", "fakeint", "_proxy"].iter().any(|k| name.contains(k))
-        || cell_and_detail(name).is_some()
         || name.ends_with("_slod") || name.ends_with("_lod") || name.contains("_slod")
 }
 
