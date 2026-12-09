@@ -95,6 +95,7 @@ func _ready() -> void:
 	_status = UITheme.label("Loading the map…")
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(_status)
+	_build_loading(col)
 
 	var split := HBoxContainer.new()
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -172,6 +173,12 @@ func _indexed_done(err: String) -> void:
 
 
 func _close() -> void:
+	if _stage == "fetch":
+		return   # the editor is being opened this very moment
+	if _stage == "scene":
+		## Closed while loading: show the editor with what it has; the rest keeps arriving there.
+		_stage = "done"
+		_reveal_editor()
 	if (_thread.is_started() and _thread.is_alive()) or (_export_thread.is_started() and _export_thread.is_alive()):
 		## The index keeps writing; free when it is done so nothing is left half-written.
 		_closing = true
@@ -328,9 +335,156 @@ func _open() -> void:
 		near_of[m] = minf(float(near_of.get(m, INF)), d)
 	var order: Array = near_of.keys()
 	order.sort_custom(func(a, b): return float(near_of[a]) < float(near_of[b]))
-	AreaFetch.begin(get_tree(), dest, order)
+	## Everything loads while this window shows the bar. The editor opens hidden behind it at once, so it
+	## puts meshes in the scene while the extractor is still getting the rest, and shows when it is done.
+	_start_loading()
+	var fetch := AreaFetch.begin(get_tree(), dest, order)
+	if fetch:
+		_fetch = Vector2i(0, fetch.total)
+		_fetching = true
+		fetch.arrived.connect(func(_r, names: Array): _fetch.x += names.size())
+		fetch.finished.connect(func(_r, _res): _fetching = false)
+	## Let the bar draw before the editor is built (that holds the main thread for a moment).
+	await get_tree().process_frame
+	await get_tree().process_frame
+	## Stay on screen over the editor: Home (this window's parent) hides when a room opens.
+	reparent(get_tree().root)
+	_handed_at = Time.get_ticks_msec()
 	picked.emit(dest)
-	queue_free()
+	var eds := get_tree().root.find_children("*", "EditorUI", true, false)
+	if not eds.is_empty():
+		_editor = eds[eds.size() - 1]
+		_editor.visible = false
+	_stage = "scene"
+
+
+## ---------------------------------------------------------------- loading after Open
+## One bar for the whole wait: getting the area's models from the game and the editor putting them in
+## the scene. It moves every frame: between landings it carries on at the rate seen so far (a little
+## ahead of the real count at most), and the elapsed time ticks, so a slow stretch never looks frozen.
+const FETCH_SHARE := 0.85
+
+var _load_box: VBoxContainer
+var _load_bar: ProgressBar
+var _load_stage: Label
+var _load_time: Label
+var _stage := ""          # "", "fetch" (editor not open yet), "scene" (editor open, hidden), "done"
+var _fetch := Vector2i.ZERO
+var _fetching := false
+var _shown := 0.0
+var _load_t0 := 0
+var _handed_at := 0
+var _idle_since := 0
+var _last_real := 0.0
+var _last_change := 0
+var _cache: Node
+var _editor: Control
+
+
+func _build_loading(col: VBoxContainer) -> void:
+	_load_box = UITheme.col(6)
+	_load_box.visible = false
+	_load_bar = ProgressBar.new()
+	_load_bar.show_percentage = false
+	_load_bar.max_value = 1000
+	_load_bar.custom_minimum_size.y = 10
+	_load_box.add_child(_load_bar)
+	var r := UITheme.row(8)
+	_load_stage = UITheme.label("")
+	r.add_child(_load_stage)
+	r.add_child(UITheme.spacer())
+	_load_time = UITheme.label("", "Num")
+	_load_time.add_theme_color_override("font_color", UITheme.TEXT2)
+	r.add_child(_load_time)
+	_load_box.add_child(r)
+	col.add_child(_load_box)
+
+
+func _start_loading() -> void:
+	_stage = "fetch"
+	_shown = 0.0
+	_load_t0 = Time.get_ticks_msec()
+	_last_change = _load_t0
+	_status.text = "Opening the area. The editor shows it as soon as everything is in."
+	_load_box.visible = true
+	_map.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_query.editable = false
+
+
+## The real progress, 0..1: the fetch is most of it, the editor's loading the rest.
+func _real_progress() -> float:
+	var ff := 1.0 if not _fetching else float(_fetch.x) / maxf(1, _fetch.y)
+	var m := _models()
+	var fm := float(m.x) / maxf(1, m.y) if m.y > 0 else 0.0
+	return FETCH_SHARE * ff + (1.0 - FETCH_SHARE) * (fm if not _fetching else fm * ff)
+
+
+## (done, total) of the editor's model loading, once the editor exists.
+func _models() -> Vector2i:
+	if _stage != "scene":
+		return Vector2i.ZERO
+	if not is_instance_valid(_cache):
+		_cache = null
+		var found := get_tree().root.find_children("*", "ModelCache", true, false)
+		if not found.is_empty():
+			_cache = found[found.size() - 1]
+	if _cache == null:
+		return Vector2i.ZERO
+	return Vector2i(int(_cache.done), int(_cache.total))
+
+
+func _process(dt: float) -> void:
+	if _stage == "" or _stage == "done":
+		return
+	var now := Time.get_ticks_msec()
+	var elapsed := maxf(0.5, (now - _load_t0) / 1000.0)
+	var real := _real_progress()
+	if real > _last_real + 0.0005:
+		_last_real = real
+		_last_change = now
+	## Where the bar should be now: the real value plus the time since it last moved at the average rate
+	## so far (before anything lands, as if the whole wait were 45 s), never far ahead of the real value.
+	var rate := real / elapsed if real > 0.02 else 1.0 / 45.0
+	var guess := minf(real + rate * (now - _last_change) / 1000.0, minf(real + 0.08, 0.98))
+	var target := maxf(real, guess)
+	if target > _shown:
+		_shown = minf(target, _shown + maxf(dt * 0.6 * (target - _shown) * 4.0, dt * 0.01))
+	_load_bar.value = 1000.0 * _shown
+	var dots := ".".repeat(1 + int(now / 400) % 3)
+	if _fetching:
+		_load_stage.text = ("Getting models from the game: %d of %d" % [_fetch.x, _fetch.y]) + dots
+	else:
+		var m := _models()
+		_load_stage.text = ("Putting them in the scene: %d of %d" % [m.x, m.y] if m.y > 0 else "Building the scene") + dots
+	_load_time.text = "%d s" % int(elapsed)
+	if _stage == "scene" and not _fetching:
+		var m := _models()
+		var idle: bool = _cache != null and m.x >= m.y and not _cache.busy()
+		if not idle:
+			_idle_since = 0
+		elif _idle_since == 0:
+			_idle_since = now
+		## Done when the editor has had nothing left to load for a moment (it asks for retried models
+		## right after the fetch ends), or as a fallback when no editor turned up.
+		if (idle and now - _idle_since > 400) or (_cache == null and now - _handed_at > 20000):
+			_finish_loading()
+
+
+func _finish_loading() -> void:
+	_stage = "done"
+	_load_bar.value = 1000
+	_load_stage.text = "Ready"
+	print("AREA_READY after %.1f s" % ((Time.get_ticks_msec() - _load_t0) / 1000.0))
+	_reveal_editor()
+	var tw := create_tween()
+	tw.tween_interval(0.15)
+	tw.tween_callback(queue_free)
+
+
+func _reveal_editor() -> void:
+	if is_instance_valid(_editor):
+		_editor.visible = true
+	_editor = null
 
 
 var _export_thread := Thread.new()

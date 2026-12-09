@@ -62,9 +62,13 @@ func run() -> void:
 	var t0 := Time.get_ticks_msec()
 	w._open()
 	t = 0.0
+	var mid_shot := false
 	while opened[0] == "" and t < 1200.0:
 		await create_timer(0.25).timeout
 		t += 0.25
+		if not mid_shot and t >= 6.0:
+			mid_shot = true
+			await _shot("2b-loading.png")
 	print("OPENED ", opened[0])
 	if opened[0] == "":
 		quit(1)
@@ -86,6 +90,10 @@ func run() -> void:
 		await create_timer(0.25).timeout
 		t += 0.25
 	print("ALL_IN after %.1f s" % ((Time.get_ticks_msec() - t0) / 1000.0))
+	while is_instance_valid(w) and t < 1200.0:
+		await create_timer(0.1).timeout
+		t += 0.1
+	print("WINDOW_CLOSED after %.1f s" % ((Time.get_ticks_msec() - t0) / 1000.0))
 	print("MESHES ", ui.ed.models.done, "/", ui.ed.models.total, " slots=", ui.ed.doc.n)
 	## Which objects got a real mesh, and which would show as a marker box.
 	var meshed := 0

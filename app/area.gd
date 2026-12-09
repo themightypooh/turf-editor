@@ -1179,8 +1179,7 @@ static func _read_manifest(path: String, offset: int) -> Dictionary:
 		return out
 	out.offset = offset + cut + 1
 	var root := path.get_base_dir()
-	for line in bytes.slice(0, cut).get_string_from_utf8().split("
-", false):
+	for line in bytes.slice(0, cut).get_string_from_utf8().split("\n", false):
 		var e = JSON.parse_string(line)
 		if typeof(e) != TYPE_DICTIONARY or str(e.get("status", "")) != "ok":
 			continue

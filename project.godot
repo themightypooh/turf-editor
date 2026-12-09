@@ -5,10 +5,15 @@ config_version=5
 [application]
 
 config/name="TURF"
-config/description="Edit the rooms and buildings of the mod platform: props, layout, front door."
+config/description="T.U.R.F.: Totally Unlicensed Real-estate Forgery"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.7")
 config/icon="res://icon.png"
+boot_splash/bg_color=Color(0.0588, 0.0627, 0.0863, 1)
+boot_splash/image="res://assets/splash.png"
+boot_splash/fullsize=false
+boot_splash/use_filter=true
+boot_splash/show_image=true
 config/windows_native_icon="res://turf.ico"
 run/low_processor_mode=true
 
