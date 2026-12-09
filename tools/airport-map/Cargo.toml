@@ -5,7 +5,11 @@ edition = "2024"
 publish = false
 
 [dependencies]
+bcdec_rs = "0.2.1"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+rayon = "1.12.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+webp = "0.3.1"
+zstd = "0.14.5"
 

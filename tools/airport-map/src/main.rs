@@ -6,6 +6,7 @@
 //! and select --kind rageobj --rtype dr,ft --lod 0, with a scratch output root.
 
 mod overview;
+mod pyramid;
 mod source_layers;
 mod structures;
 mod terrain_art;
@@ -648,6 +649,7 @@ fn main() -> Result<()> {
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     if let Some(command) = args.first().and_then(|arg| arg.to_str()) {
         match command {
+            "--map-reduce" => return pyramid::cmd_reduce(&args[1..]),
             "--seashell-art" => {
                 if args.len() < 5 {
                     return Err(invalid(
