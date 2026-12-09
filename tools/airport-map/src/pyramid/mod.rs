@@ -6,6 +6,7 @@ pub mod cache;
 pub mod glbx;
 pub mod grid;
 pub mod placements;
+pub mod preview3d;
 pub mod render;
 pub mod texavg;
 pub mod water;

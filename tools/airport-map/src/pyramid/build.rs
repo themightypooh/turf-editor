@@ -71,7 +71,7 @@ fn parse_options(rest: &[PathBuf]) -> Result<Options> {
     Ok(o)
 }
 
-fn load_fallback(height_dir: &Path, relief: &Path) -> Result<Fallback> {
+pub(super) fn load_fallback(height_dir: &Path, relief: &Path) -> Result<Fallback> {
     #[derive(Deserialize)]
     struct Header {
         bounds: [f64; 4],
@@ -170,7 +170,7 @@ fn tile_name(z: u32, x: u32, y: u32) -> String {
     format!("{z}/{x}_{y}")
 }
 
-fn write_webp(path: &Path, rgb: &[u8], size: usize, quality: f32) -> Result<u64> {
+pub(super) fn write_webp(path: &Path, rgb: &[u8], size: usize, quality: f32) -> Result<u64> {
     let encoder = webp::Encoder::from_rgb(rgb, size as u32, size as u32);
     let mem = encoder.encode(quality);
     fs::create_dir_all(path.parent().unwrap())?;

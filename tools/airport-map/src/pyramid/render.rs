@@ -26,15 +26,15 @@ pub const MARGIN_M: f64 = 24.0;
 const OUT_MPP: f64 = grid::MAX_MPP;
 const RASTER_MPP: f64 = OUT_MPP / SS as f64;
 pub const OUT_W: usize = TILE_PX + 2 * (MARGIN_M / OUT_MPP) as usize; // 608
-const RAS_W: usize = OUT_W * SS;
-const MARGIN_PX: usize = (MARGIN_M / OUT_MPP) as usize; // 48
+pub(super) const RAS_W: usize = OUT_W * SS;
+pub(super) const MARGIN_PX: usize = (MARGIN_M / OUT_MPP) as usize; // 48
 /// Direction toward the sun, world (east, north, up): from the north-west.
-const SUN: [f64; 3] = [-0.42, 0.52, 0.744];
+pub(super) const SUN: [f64; 3] = [-0.42, 0.52, 0.744];
 const STRUCTURE_KEY: f32 = 1.0e6;
 const NONE: u32 = u32::MAX;
 
 /// The airport preview's palette.
-mod style {
+pub(super) mod style {
     pub const CONCRETE: [u8; 3] = [162, 169, 166];
     pub const APRON: [u8; 3] = [141, 151, 153];
     pub const ASPHALT: [u8; 3] = [112, 121, 124];
@@ -77,13 +77,13 @@ pub fn style_ground(c: [u8; 3]) -> [u8; 3] {
     }
 }
 
-fn roof_colour(light: f64) -> [u8; 3] {
+pub(super) fn roof_colour(light: f64) -> [u8; 3] {
     let s = (196.0 + 26.0 * light).clamp(168.0, 222.0) as u8;
     [s, s - 2, s - 7]
 }
 
 /// Walls: cool grey, darker toward the foot (t = height fraction).
-fn wall_colour(t: f64) -> [u8; 3] {
+pub(super) fn wall_colour(t: f64) -> [u8; 3] {
     let s = (118.0 + 30.0 * t.clamp(0.0, 1.0)).round() as u8;
     [s - 10, s + 4, s + 9]
 }
@@ -104,11 +104,23 @@ pub struct PTri {
     uv: [[f32; 2]; 3],
     /// Index into the block's looks, or NONE.
     look: u32,
-    light: f32,
+    pub(super) light: f32,
     layer: u8,
     pid: u32,
     /// Roof of a structure, kept at its footprint: walls are synthesized from it.
     roof: bool,
+}
+
+impl PTri {
+    pub(super) fn prepare_preview_ground(&mut self) -> bool {
+        self.light = 1.0;
+        if self.layer != LAYER_DECAL {
+            return true;
+        }
+        let [r, g, b] = self.rgb[0].map(u32::from);
+        let luma = (2126 * r + 7152 * g + 722 * b) / 10000;
+        luma >= 165 && self.alpha.iter().copied().max().unwrap_or(0) >= 80
+    }
 }
 
 /// A four-layer terrain material ready to draw: weights map and its four
@@ -155,7 +167,7 @@ pub struct Fallback {
 }
 
 impl Fallback {
-    fn sample(&self, x: f64, y: f64) -> (Option<f32>, Option<[u8; 3]>) {
+    pub(super) fn sample(&self, x: f64, y: f64) -> (Option<f32>, Option<[u8; 3]>) {
         let fx = ((x - self.west) / self.spacing - 0.5).clamp(0.0, (self.width - 1) as f64);
         let fy = ((self.north - y) / self.spacing - 0.5).clamp(0.0, (self.height - 1) as f64);
         let (x0, y0) = (fx.floor() as usize, fy.floor() as usize);
@@ -339,12 +351,12 @@ pub fn prepare_block(
     (bins, looks, stats)
 }
 
-struct Raster {
+pub(super) struct Raster {
     key: Vec<f32>,
-    z: Vec<f32>,
+    pub(super) z: Vec<f32>,
     h: Vec<f32>,
     /// Linear colour.
-    col: Vec<[f32; 3]>,
+    pub(super) col: Vec<[f32; 3]>,
     pid: Vec<u32>,
 }
 
@@ -353,7 +365,7 @@ fn edge(ax: f32, ay: f32, bx: f32, by: f32, px: f32, py: f32) -> f32 {
     (bx - ax) * (py - ay) - (by - ay) * (px - ax)
 }
 
-fn rasterize(tris: &[PTri], looks: &[BlockLook], west: f64, north: f64) -> Raster {
+pub(super) fn rasterize(tris: &[PTri], looks: &[BlockLook], west: f64, north: f64) -> Raster {
     let n = RAS_W * RAS_W;
     let mut r = Raster {
         key: vec![f32::NEG_INFINITY; n],
@@ -611,6 +623,27 @@ fn blur(field: &[f32], w: usize, r: usize) -> Vec<f32> {
     pass(&pass(field, true), false)
 }
 
+pub(super) fn water_colour(depth: f32, k: f32) -> [f32; 3] {
+    let shallow = style::WATER_SHALLOW.map(srgb_lin);
+    let deep = style::WATER_DEEP.map(srgb_lin);
+    let mut colour = std::array::from_fn(|i| shallow[i] * (1.0 - k) + deep[i] * k);
+    if depth < 0.6 {
+        let shore = style::SHORE.map(srgb_lin);
+        let f = 1.0 - depth / 0.6;
+        colour = std::array::from_fn(|i| colour[i] * (1.0 - f) + shore[i] * f);
+    }
+    colour
+}
+
+pub(super) fn near_grass_colour(colour: [f32; 3], grass: [f32; 3]) -> bool {
+    (0..3).map(|c| (colour[c] - grass[c]).abs()).sum::<f32>() < 0.06
+}
+
+pub(super) fn grass_edge_neighbours(x: usize, y: usize, width: usize) -> [usize; 4] {
+    let i = y * width + x;
+    [i + 2, i - 2, i + 2 * width, i - 2 * width]
+}
+
 /// Shade one tile from its binned triangles.
 pub fn render_tile(
     (tx, ty): (u32, u32),
@@ -737,7 +770,7 @@ pub fn render_tile(
     // Grass edges: a light line where grass meets another surface.
     let grass_lin = style::GRASS.map(srgb_lin);
     let grassy: Vec<bool> = (0..n).map(|o| {
-        pid[o] == 0 && !is_water(o) && (0..3).map(|c| (col[o][c] - grass_lin[c]).abs()).sum::<f32>() < 0.06
+        pid[o] == 0 && !is_water(o) && near_grass_colour(col[o], grass_lin)
     }).collect();
     let mut rgb = vec![0u8; TILE_PX * TILE_PX * 3];
     let mut pick_h = vec![0u16; TILE_PX * TILE_PX];
@@ -755,10 +788,8 @@ pub fn render_tile(
             let s = surface[o];
             let mut c = col[o];
             if grassy[o] {
-                let near_other = [(2i32, 0i32), (-2, 0), (0, 2), (0, -2)].iter().any(|&(dx, dy)| {
-                    let q = (oy as i32 + dy) as usize * OUT_W + (ox as i32 + dx) as usize;
-                    !grassy[q] && pid[q] == 0 && !is_water(q)
-                });
+                let near_other = grass_edge_neighbours(ox, oy, OUT_W).into_iter()
+                    .any(|q| !grassy[q] && pid[q] == 0 && !is_water(q));
                 if near_other {
                     c = edge_lin;
                 }
@@ -779,14 +810,7 @@ pub fn render_tile(
                 let ground = if z[o].is_finite() { z[o] } else { f32::NEG_INFINITY };
                 let depth = (water[o] - ground).min(60.0);
                 let k = 1.0 - (-depth / 6.0).exp();
-                let shallow = style::WATER_SHALLOW.map(srgb_lin);
-                let deep = style::WATER_DEEP.map(srgb_lin);
-                c = std::array::from_fn(|i| shallow[i] * (1.0 - k) + deep[i] * k);
-                if depth < 0.6 {
-                    let shore = style::SHORE.map(srgb_lin);
-                    let f = 1.0 - depth / 0.6;
-                    c = std::array::from_fn(|i| c[i] * (1.0 - f) + shore[i] * f);
-                }
+                c = water_colour(depth, k);
                 water_px += 1;
             } else {
                 c = c.map(|v| v * ao);

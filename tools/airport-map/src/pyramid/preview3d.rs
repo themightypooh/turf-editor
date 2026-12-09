@@ -1,0 +1,403 @@
+//! Airport-scale real-time preview assets. Game XY stays in metres; mesh
+//! vertices are tile-local x, north-to-south distance, and world elevation.
+
+use super::build::{load_fallback, write_webp, OCEAN_RGB};
+use super::cache::{self, LAYER_DECAL};
+use super::grid::{self, TILE_PX, ZMAX};
+use super::placements::{self, Kind, Placement};
+use super::render::{self, Fallback, LookStore, MARGIN_M, MARGIN_PX, OUT_W, RAS_W, SS, style};
+use super::water::{Quads, WaterQuad};
+use crate::{Result, invalid};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+const AIRPORT: [f64; 4] = [-2752.0, -640.0, -2368.0, -320.0];
+const HEIGHT_STEP: usize = 2;
+const HEIGHT_SIDE: usize = TILE_PX / (HEIGHT_STEP * 2) + 1;
+const MIN_ROOF_AREA: f64 = 10.0;
+type Point = [f64; 3];
+type Face = [Point; 3];
+type VertexKey = [i64; 3];
+type Edge = (VertexKey, VertexKey);
+
+fn intersects(a: [f64; 4], b: [f64; 4]) -> bool {
+    a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
+}
+
+pub fn build(args: &[PathBuf]) -> Result<()> {
+    let region = match args {
+        [] => AIRPORT,
+        [flag, coordinates] if flag.as_os_str() == "--region" => {
+            let text = coordinates.to_str().ok_or_else(|| invalid("Invalid region"))?;
+            let values = text.split(',').map(str::parse).collect::<std::result::Result<Vec<f64>, _>>()?;
+            values.try_into().map_err(|_| invalid("Use --region west,south,east,north"))?
+        }
+        _ => return Err(invalid("Usage: --map-3d [--region west,south,east,north]").into()),
+    };
+    if region != AIRPORT {
+        return Err(invalid("--map-3d is limited to the airport: -2752,-640,-2368,-320").into());
+    }
+    let start = Instant::now();
+    let table = placements::build(Path::new("library/area-cache"), 8.0)?;
+    let tiles: Vec<_> = grid::tiles_touching(region).collect();
+    let mut bounds = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    for &(x, y) in &tiles {
+        let b = grid::bounds(ZMAX, x, y);
+        bounds = [bounds[0].min(b[0]), bounds[1].min(b[1]), bounds[2].max(b[2]), bounds[3].max(b[3])];
+    }
+    let m = MARGIN_M;
+    let reach = [bounds[0] - m, bounds[1] - m, bounds[2] + m, bounds[3] + m];
+    let relevant: Vec<_> = table.placements.iter().filter(|p| intersects(p.footprint(), reach)).collect();
+    let (ground, buildings): (Vec<_>, Vec<_>) = relevant.into_iter().partition(|p| p.kind == Kind::Terrain);
+    let inputs = Path::new("source/map-inputs/leonida-map");
+    let fallback = load_fallback(&inputs.join("tiles/world-combined"), Path::new("assets/map/leonida_relief.png"))?;
+    let water = Quads::load(&inputs.join("world-data/water_quads/water_quads.json"))?;
+    let cache_dir = Path::new("build/map/cache");
+    let mut cached = HashMap::new();
+    for &p in ground.iter().chain(&buildings) {
+        cached.entry(cache_path(cache_dir, p)).or_insert_with(|| p.resource.as_str());
+    }
+    let mut missing: Vec<_> = cached.into_iter().filter_map(|(path, id)| (!path.is_file()).then_some(id)).collect();
+    if !missing.is_empty() {
+        missing.sort_unstable();
+        return Err(invalid(format!("{} airport resources are absent from the mesh cache: {}", missing.len(), missing.join(", "))).into());
+    }
+    let out = Path::new("map3d");
+    fs::create_dir_all(out)?;
+    fs::write(out.join(".gdignore"), [])?;
+    let looks = LookStore::default();
+    let rows: Vec<_> = tiles.iter().map(|&(x, y)| -> Result<_> {
+        let b = grid::bounds(ZMAX, x, y);
+        let here = |p: &&Placement| {
+            let [px, py, _] = p.position;
+            // Whole buildings are owned by the nearest tile, including a base
+            // just outside the preview whose roof reaches into the bounds.
+            let dx = px.clamp(bounds[0], bounds[2] - 0.001);
+            let dy = py.clamp(bounds[1] + 0.001, bounds[3]);
+            dx >= b[0] && dx < b[2] && dy > b[1] && dy <= b[3]
+        };
+        let (mut bins, materials, stats) = render::prepare_block(&[(x, y)], &ground, cache_dir, &looks, &mut HashMap::new());
+        if !stats.missing_members.is_empty() {
+            return Err(invalid(format!("Missing ground members: {}", stats.missing_members.join(", "))).into());
+        }
+        bins[0].retain_mut(render::PTri::prepare_preview_ground);
+        let raster = render::rasterize(&bins[0], &materials, b[0], b[3]);
+        let quads = water.near([b[0] - m, b[1] - m, b[2] + m, b[3] + m]);
+        let (rgb, heights) = ground_tile(&raster, &fallback, &quads, b);
+        let (vertices, roofs, walls, skipped) = building_tile(buildings.iter().copied().filter(here), cache_dir, b, bounds)?;
+        let name = format!("{x}_{y}");
+        let texture = format!("{name}.webp");
+        let height_file = format!("{name}.height");
+        let mesh_file = format!("{name}.mesh");
+        write_webp(&out.join(&texture), &rgb, TILE_PX, 86.0)?;
+        write_packed(&out.join(&height_file), &heights)?;
+        write_packed(&out.join(&mesh_file), &vertices)?;
+        Ok(serde_json::json!({
+            "bounds": b, "ground": texture, "height": height_file, "blocks": mesh_file,
+            "skipped_without_surfaces": skipped, "roof_triangles": roofs, "wall_triangles": walls, "terrain_triangles": 2 * (HEIGHT_SIDE - 1).pow(2),
+        }))
+    }).collect::<Result<_>>()?;
+    let manifest = serde_json::json!({
+        "version": 1, "bounds": bounds, "region": region, "tiles": rows,
+        "height_side": HEIGHT_SIDE, "height_step": HEIGHT_STEP,
+        "heading_deg": grid::HEADING_DEG, "pitch_scale": grid::PITCH_SCALE,
+        "sun": render::SUN, "ocean_rgb": OCEAN_RGB,
+        "height_format": "u32 bytes, zstd(f32 elevation[129*129]), north-west to south-east",
+        "blocks_format": "u32 bytes, zstd(triangle vertices with f32 east, south, elevation; u8 r,g,b,a)",
+    });
+    fs::write(out.join("manifest.json"), serde_json::to_vec_pretty(&manifest)?)?;
+    let bytes = fs::read_dir(out)?.try_fold(0, |sum, file| Ok::<_, std::io::Error>(sum + file?.metadata()?.len()))?;
+    println!("MAP-3D: {} tiles, {} cached terrain placements, {} cached structures, {bytes} bytes, {:.2}s",
+        tiles.len(), ground.len(), buildings.len(), start.elapsed().as_secs_f64());
+    Ok(())
+}
+
+fn cache_path(cache_dir: &Path, p: &Placement) -> PathBuf {
+    let offset = p.resource.rsplit('@').next().unwrap_or(&p.resource);
+    cache_dir.join(format!("{offset}.tmc"))
+}
+
+fn write_packed(path: &Path, data: &[u8]) -> Result<()> {
+    let mut packed = (data.len() as u32).to_le_bytes().to_vec();
+    zstd::stream::copy_encode(data, &mut packed, 5)?;
+    fs::write(path, packed)?;
+    Ok(())
+}
+
+fn water_at(quads: &[&WaterQuad], x: f64, y: f64) -> f32 {
+    quads.iter().filter(|q| q.covers(x, y)).map(|q| q.z).fold(f32::NEG_INFINITY, f32::max)
+}
+
+fn ground_tile(
+    raster: &render::Raster, fallback: &Fallback, quads: &[&WaterQuad], b: [f64; 4],
+) -> (Vec<u8>, Vec<u8>) {
+    let mut colours = vec![[0.0; 3]; OUT_W * OUT_W];
+    let mut wet = vec![false; OUT_W * OUT_W];
+    for y in 0..OUT_W {
+        for x in 0..OUT_W {
+            let i = y * OUT_W + x;
+            let world_x = b[0] - MARGIN_M + (x as f64 + 0.5) * grid::MAX_MPP;
+            let world_y = b[3] + MARGIN_M - (y as f64 + 0.5) * grid::MAX_MPP;
+            let mut z = f32::NEG_INFINITY;
+            let mut count = 0;
+            for sy in y * SS..(y + 1) * SS {
+                for sx in x * SS..(x + 1) * SS {
+                    let j = sy * RAS_W + sx;
+                    if raster.z[j].is_finite() {
+                        z = z.max(raster.z[j]);
+                        for c in 0..3 {
+                            colours[i][c] += raster.col[j][c];
+                        }
+                        count += 1;
+                    }
+                }
+            }
+            if count > 0 {
+                colours[i] = colours[i].map(|v| v / count as f32);
+            } else {
+                let (fz, fc) = fallback.sample(world_x, world_y);
+                z = fz.unwrap_or(f32::NEG_INFINITY);
+                colours[i] = fc.map_or(style::UNKNOWN, render::style_ground).map(render::srgb_lin);
+            }
+            let water = water_at(quads, world_x, world_y);
+            if water.is_finite() && water > z + 0.02 {
+                wet[i] = true;
+                let depth = (water - z).min(60.0);
+                colours[i] = render::water_colour(depth, 1.0 - (-depth / 6.0).exp());
+            }
+        }
+    }
+    let grass = style::GRASS.map(render::srgb_lin);
+    let grassy: Vec<_> = colours.iter().zip(&wet)
+        .map(|(&colour, &water)| !water && render::near_grass_colour(colour, grass)).collect();
+    let mut rgb = Vec::with_capacity(TILE_PX * TILE_PX * 3);
+    for y in MARGIN_PX..MARGIN_PX + TILE_PX {
+        for x in MARGIN_PX..MARGIN_PX + TILE_PX {
+            let i = y * OUT_W + x;
+            if grassy[i] && render::grass_edge_neighbours(x, y, OUT_W).into_iter().any(|j| !grassy[j] && !wet[j]) {
+                rgb.extend_from_slice(&style::GRASS_EDGE);
+            } else {
+                let mut colour = colours[i];
+                if !wet[i] {
+                    // Suppress low-contrast sub-metre speckle without blurring
+                    // lawn edges or bright taxi markings into the apron.
+                    let mut count = 1.0;
+                    for j in render::grass_edge_neighbours(x, y, OUT_W).into_iter()
+                        .chain([i - 1, i + 1, i - OUT_W, i + OUT_W])
+                    {
+                        if !wet[j] && colours[j].iter().zip(colours[i]).all(|(a, b)| (a - b).abs() < 0.09) {
+                            for (sum, neighbour) in colour.iter_mut().zip(colours[j]) {
+                                *sum += neighbour;
+                            }
+                            count += 1.0;
+                        }
+                    }
+                    colour = colour.map(|c| c / count);
+                }
+                rgb.extend_from_slice(&colour.map(render::lin_srgb));
+            }
+        }
+    }
+
+    let mut bytes = Vec::with_capacity(HEIGHT_SIDE * HEIGHT_SIDE * 4);
+    for y in 0..HEIGHT_SIDE {
+        for x in 0..HEIGHT_SIDE {
+            let wx = b[0] + (x * HEIGHT_STEP) as f64;
+            let wy = b[3] - (y * HEIGHT_STEP) as f64;
+            let stride = 2 * SS * HEIGHT_STEP;
+            let ix = MARGIN_PX * SS + x * stride;
+            let iy = MARGIN_PX * SS + y * stride;
+            let samples = [(ix - 1, iy - 1), (ix, iy - 1), (ix - 1, iy), (ix, iy)];
+            let (sum, count) = samples.into_iter().map(|(x, y)| raster.z[y * RAS_W + x])
+                .filter(|z| z.is_finite()).fold((0.0f32, 0), |(sum, n), z| (sum + z, n + 1));
+            let z = if count > 0 { sum / count as f32 } else { fallback.sample(wx, wy).0.unwrap_or(0.0) };
+            bytes.extend_from_slice(&z.max(water_at(quads, wx, wy)).to_le_bytes());
+        }
+    }
+    (rgb, bytes)
+}
+
+fn key(p: Point) -> VertexKey {
+    p.map(|v| (v * 20.0).round() as i64)
+}
+
+fn edges(face: Face) -> [(Edge, Point, Point); 3] {
+    [(face[0], face[1]), (face[1], face[2]), (face[2], face[0])].map(|(a, b)| {
+        let (ka, kb) = (key(a), key(b));
+        ((ka.min(kb), ka.max(kb)), a, b)
+    })
+}
+
+fn root(parents: &mut [usize], mut i: usize) -> usize {
+    while parents[i] != i {
+        parents[i] = parents[parents[i]];
+        i = parents[i];
+    }
+    i
+}
+
+fn keep_roofs(faces: &[(Face, f64, Point)]) -> Vec<bool> {
+    let mut parents: Vec<_> = (0..faces.len()).collect();
+    let mut owners: HashMap<Edge, Vec<usize>> = HashMap::new();
+    for (i, &(face, _, normal)) in faces.iter().enumerate() {
+        for (edge, _, _) in edges(face) {
+            let adjoining = owners.entry(edge).or_default();
+            for &j in adjoining.iter() {
+                let agreement: f64 = normal.into_iter().zip(faces[j].2).map(|(a, b)| a * b).sum();
+                if agreement >= 0.96 {
+                    let a = root(&mut parents, i);
+                    let b = root(&mut parents, j);
+                    parents[a] = b;
+                }
+            }
+            adjoining.push(i);
+        }
+    }
+    let mut areas = vec![0.0; faces.len()];
+    let mut spans = vec![[f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY]; faces.len()];
+    let components: Vec<_> = (0..faces.len()).map(|i| root(&mut parents, i)).collect();
+    for (&component, &(face, area, _)) in components.iter().zip(faces) {
+        areas[component] += area;
+        let span = &mut spans[component];
+        for [x, y, _] in face {
+            *span = [span[0].min(x), span[1].min(y), span[2].max(x), span[3].max(y)];
+        }
+    }
+    let roof: Vec<_> = areas.into_iter().zip(spans).map(|(area, [w, s, e, n])| {
+        area >= MIN_ROOF_AREA && (e - w).min(n - s) >= 0.6
+    }).collect();
+    let has_main_roof = roof.contains(&true);
+    components.into_iter().map(|i| !has_main_roof || roof[i]).collect()
+}
+
+fn building_tile<'a>(
+    placements: impl Iterator<Item = &'a Placement>, cache_dir: &Path, bounds: [f64; 4], clip: [f64; 4],
+) -> Result<(Vec<u8>, usize, usize, Vec<String>)> {
+    let mut vertices = Vec::new();
+    let (mut roofs, mut walls) = (0, 0);
+    let mut skipped = Vec::new();
+    let white = render::roof_colour(0.68);
+    let top = render::wall_colour(1.0);
+    let foot = render::wall_colour(0.0);
+    for p in placements {
+        if p.member.split('_').any(|part| matches!(part, "dtl" | "dtls" | "detail" | "details")) {
+            continue;
+        }
+        let mesh = cache::read(&cache_path(cache_dir, p))?;
+        if mesh.members.is_empty() {
+            skipped.push(p.member.clone());
+            continue;
+        }
+        let member = mesh.members.iter().find(|m| m.name == p.member)
+            .or_else(|| (mesh.members.len() == 1).then(|| &mesh.members[0]))
+            .ok_or_else(|| invalid(format!("Missing roof member {} ({})", p.member, p.resource)))?;
+        let points: Vec<_> = member.verts.iter().map(|v| p.place(v.p)).collect();
+        let base = points.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+        let mut faces = Vec::new();
+        for &(triangle, layer, _) in &member.tris {
+            if layer == LAYER_DECAL {
+                continue;
+            }
+            let face = triangle.map(|i| points[i as usize]);
+            if face.iter().all(|p| p[2] <= base + 0.3) {
+                continue;
+            }
+            let [a, b, c] = face;
+            let ab: Point = std::array::from_fn(|i| b[i] - a[i]);
+            let ac: Point = std::array::from_fn(|i| c[i] - a[i]);
+            let n = [
+                ab[1] * ac[2] - ab[2] * ac[1],
+                ab[2] * ac[0] - ab[0] * ac[2],
+                ab[0] * ac[1] - ab[1] * ac[0],
+            ];
+            let length = n[0].hypot(n[1]).hypot(n[2]);
+            if length > 1e-7 && n[2] > 0.45 * length {
+                faces.push((face, n[2] * 0.5, n.map(|v| v / length)));
+            }
+        }
+        let mut boundary = HashMap::new();
+        for ((face, _, _), keep) in faces.iter().zip(keep_roofs(&faces)) {
+            if !keep {
+                continue;
+            }
+            roofs += append_face(&mut vertices, *face, [white; 3], bounds, clip);
+            for (key, a, b) in edges(*face) {
+                let edge = boundary.entry(key).or_insert((0, a, b));
+                edge.0 += 1;
+            }
+        }
+        let mut boundary: Vec<_> = boundary.into_iter().collect();
+        boundary.sort_unstable_by_key(|(key, _)| *key);
+        for (_, (count, a, b)) in boundary {
+            if count != 1 {
+                continue;
+            }
+            let fa = [a[0], a[1], base];
+            let fb = [b[0], b[1], base];
+            if a[2] > base + 0.01 {
+                walls += append_face(&mut vertices, [a, fa, b], [top, foot, top], bounds, clip);
+            }
+            if b[2] > base + 0.01 {
+                walls += append_face(&mut vertices, [b, fa, fb], [top, foot, foot], bounds, clip);
+            }
+        }
+    }
+    Ok((vertices, roofs, walls, skipped))
+}
+
+type ColouredVertex = (Point, [u8; 3]);
+
+fn append_face(bytes: &mut Vec<u8>, face: Face, colour: [[u8; 3]; 3], b: [f64; 4], clip: [f64; 4]) -> usize {
+    let [west, south, east, north] = clip;
+    if face.iter().all(|p| p[0] >= west && p[0] <= east && p[1] >= south && p[1] <= north) {
+        write_face(bytes, [(face[0], colour[0]), (face[1], colour[1]), (face[2], colour[2])], b);
+        return 1;
+    }
+    if face.iter().all(|p| p[0] < west) || face.iter().all(|p| p[0] > east)
+        || face.iter().all(|p| p[1] < south) || face.iter().all(|p| p[1] > north) {
+        return 0;
+    }
+    let mut poly = vec![(face[0], colour[0]), (face[1], colour[1]), (face[2], colour[2])];
+    for (axis, edge, sign) in [(0, west, 1.0), (0, east, -1.0), (1, south, 1.0), (1, north, -1.0)] {
+        let mut clipped = Vec::new();
+        let Some(&last) = poly.last() else { return 0 };
+        let mut previous = last;
+        for &current in &poly {
+            let dp = sign * (previous.0[axis] - edge);
+            let dc = sign * (current.0[axis] - edge);
+            if (dp < 0.0) != (dc < 0.0) {
+                let t = dp / (dp - dc);
+                let mut p = std::array::from_fn(|i| previous.0[i] + (current.0[i] - previous.0[i]) * t);
+                p[axis] = edge;
+                let colour = std::array::from_fn(|i| {
+                    let a = f64::from(previous.1[i]);
+                    let b = f64::from(current.1[i]);
+                    (a + (b - a) * t).round() as u8
+                });
+                clipped.push((p, colour));
+            }
+            if dc >= 0.0 {
+                clipped.push(current);
+            }
+            previous = current;
+        }
+        poly = clipped;
+    }
+    for i in 1..poly.len().saturating_sub(1) {
+        write_face(bytes, [poly[0], poly[i], poly[i + 1]], b);
+    }
+    poly.len().saturating_sub(2)
+}
+
+fn write_face(bytes: &mut Vec<u8>, face: [ColouredVertex; 3], b: [f64; 4]) {
+    // Godot's front faces are clockwise.
+    for (p, colour) in [face[0], face[2], face[1]] {
+        for v in [p[0] - b[0], b[3] - p[1], p[2]] {
+            bytes.extend_from_slice(&(v as f32).to_le_bytes());
+        }
+        bytes.extend_from_slice(&colour);
+        bytes.push(255);
+    }
+}
