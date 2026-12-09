@@ -1,0 +1,118 @@
+## Entry point for TURF: manages HomeScreen <-> EditorUI, CLI args, and save-on-close.
+extends Control
+
+var _home: HomeScreen
+var _editor: EditorUI
+
+
+func _ready() -> void:
+	theme = UITheme.make()
+	get_window().min_size = Vector2i(1280, 720)
+	get_window().title = "T.U.R.F."
+	DisplayServer.window_set_title("T.U.R.F.")
+	call_deferred("_retitle")
+	RenderingServer.set_default_clear_color(UITheme.BG0)
+	get_tree().set_auto_accept_quit(false)
+	var live := LiveLink.new()
+	live.name = "LiveLink"
+	add_child(live)
+	var arg_room := _parse_room_arg()
+	if arg_room != "":
+		_open_room(arg_room)
+	else:
+		_show_home()
+
+
+func _retitle() -> void:
+	get_window().title = "T.U.R.F."
+	DisplayServer.window_set_title("T.U.R.F.")
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if _editor and _editor.ed and not _editor.ed.save(false):
+			_ask_quit()
+			return
+		get_tree().quit()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		# The autosave debounce (0.3 s) is pending: flush it now so minimising or alt-tabbing
+		# can't lose the last edit. save(false) is a no-op when nothing is pending.
+		if _editor and _editor.ed and _editor.ed.is_dirty():
+			_editor.ed.save(false)
+
+
+## Closing with changes that could not be saved: say so instead of dropping them.
+func _ask_quit() -> void:
+	var d := ConfirmationDialog.new()
+	d.title = "Changes not saved"
+	d.dialog_text = "Your last changes couldn't be saved (%s).\nQuit anyway and lose them?" % _editor.ed._save_err
+	d.dialog_autowrap = true
+	d.min_size = Vector2i(460, 0)
+	d.ok_button_text = "Quit without saving"
+	d.cancel_button_text = "Keep editing"
+	d.get_ok_button().theme_type_variation = "Danger"
+	d.confirmed.connect(func(): get_tree().quit())
+	d.canceled.connect(d.queue_free)
+	add_child(d)
+	d.popup_centered()
+
+
+func _parse_room_arg() -> String:
+	var args := OS.get_cmdline_user_args()
+	if args.is_empty():
+		args = OS.get_cmdline_args()
+	for i in args.size():
+		var a := args[i]
+		if a == "--room" and i + 1 < args.size():
+			return _resolve_room(args[i + 1])
+		if not a.begins_with("-") and not a.ends_with(".tscn") and not a.ends_with(".gd"):
+			var cand := _resolve_room(a)
+			if cand != "":
+				return cand
+	return ""
+
+
+static func _resolve_room(spec: String) -> String:
+	if FileAccess.file_exists(spec.path_join("interior.json")):
+		return spec
+	var in_rooms := RoomDoc.rooms_dir().path_join(spec)
+	if FileAccess.file_exists(in_rooms.path_join("interior.json")):
+		return in_rooms
+	return ""
+
+
+func _show_home() -> void:
+	if LiveLink.inst:
+		LiveLink.inst.unfollow()
+	if _editor:
+		_editor.queue_free()
+		_editor = null
+	if _home == null:
+		_home = HomeScreen.new()
+		_home.open_room.connect(_open_room)
+		_home.game_library_changed.connect(func():
+			if is_instance_valid(_editor):
+				_editor.library.refresh_game_library())
+		add_child(_home)
+	else:
+		_home.visible = true
+		_home.refresh_rooms()
+
+
+func _open_room(dir: String) -> void:
+	if _home:
+		_home.visible = false
+	if _editor:
+		_editor.queue_free()
+		_editor = null
+	_editor = EditorUI.new()
+	_editor.back_home.connect(_show_home)
+	_editor.reopen.connect(func(d: String): _open_room.call_deferred(d))
+	add_child(_editor)
+	var err := _editor.open_room(dir)
+	if err != "":
+		_editor.queue_free()
+		_editor = null
+		_show_home()
+		if _home and _home._err_lbl:
+			_home._err_lbl.text = err

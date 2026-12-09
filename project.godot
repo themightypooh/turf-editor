@@ -1,0 +1,40 @@
+; TURF, native (Godot 4.7): buildings and interiors editor.
+
+config_version=5
+
+[application]
+
+config/name="TURF"
+config/description="Edit the rooms and buildings of the mod platform: props, layout, front door."
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.7")
+config/icon="res://icon.png"
+config/windows_native_icon="res://turf.ico"
+run/low_processor_mode=true
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=960
+window/size/resizable=true
+window/energy_saving/keep_screen_on=false
+window/subwindows/embed_subwindows=false
+
+[gui]
+
+theme/custom_font="res://fonts/InterVariable.ttf"
+theme/default_font_antialiasing=1
+theme/default_font_subpixel_positioning=1
+
+[shader_globals]
+
+cut_y={
+"type": "float",
+"value": 1000.0
+}
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
+anti_aliasing/quality/msaa_3d=2
+textures/default_filters/anisotropic_filtering_level=4
