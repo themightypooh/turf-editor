@@ -1,207 +1,235 @@
-## Uses the real picker, warm game index and detailed editor at the airport.
-## Run in a disposable project copy since Open writes a room and remembers the pick.
-## Pass a scratch folder after -- to capture the picker and editor on a GPU.
+## Run from a disposable project if using --rooms (Open writes room and library data).
 extends SceneTree
 
-const LANDMARKS := [
-	["ap_07_nterminalc01", Vector2(-2557.449, -558.764), Vector2(389.102, 477.527)],
-	["ap_07_nterminalc02", Vector2(-2519.280, -510.089), Vector2(465.439, 380.178)],
-	["ap_07_nterminalc01_b_02", Vector2(-2661.432, -481.207), Vector2(181.136, 322.415)],
-	["s01_w06_014_hd", Vector2(-2720, -416), Vector2(64, 192)],
+const AIRPORT := Vector2(-2557.449, -558.764)
+const AIRPORT_ROOF := Vector2(-2442.25, -510.25)
+const AIRPORT_FOOTPRINT := Vector2(-2449.72, -527.86)
+const TERMINAL_ID := "1e15bf010#3"
+const TOLERANCE := 0.5
+const AREAS := [
+	["Downtown", Vector2(-475.27, -293.47)],
+	["Airport", AIRPORT],
+	["Seashell Hotel", Vector2(1917.964, 455.931)],
+	["Mount Kalaga sign", Vector2(-3347.831, 6783.876)],
+	["Key Lento", Vector2(-2086.140, -5681.410)],
 ]
-const OPEN_PIXEL := Vector2(224.892, 313.561)
-const OPEN_POINT := Vector2(-2640.818, -479.758)
+
 var failures := 0
+var frames: PackedInt64Array = []
+var args := OS.get_cmdline_user_args()
 
 
 func _initialize() -> void:
 	run.call_deferred()
 
 
-func check(condition: bool, description: String) -> void:
+func check(condition: bool, description: String) -> bool:
 	print("PASS " if condition else "FAIL ", description)
 	if not condition:
 		failures += 1
-
-
-func capture(directory: String, name: String) -> void:
-	if directory.is_empty():
-		return
-	await process_frame
-	RenderingServer.force_draw(false)
-	var frame := root.get_texture().get_image()
-	check(frame.save_png(directory.path_join(name)) == OK, "captured " + name)
-
-
-func mouse_button(map: Control, kind: MouseButton, at: Vector2, pressed: bool) -> void:
-	var input := InputEventMouseButton.new()
-	input.button_index = kind
-	input.position = at
-	input.pressed = pressed
-	map._gui_input(input)
+	return condition
 
 
 func run() -> void:
-	if not AreaIndex.cache_ready():
-		printerr("The airport check needs a warm area index for the selected game build.")
-		quit(1)
-		return
-	var args := OS.get_cmdline_user_args()
-	var shots := args[0] if not args.is_empty() and DisplayServer.get_name() != "headless" else ""
-	root.size = Vector2i(1360, 905)
 	root.gui_embed_subwindows = true
-	var shell := Control.new()
-	shell.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	shell.theme = UITheme.make()
-	root.add_child(shell)
-
-	var picker := AreaOpen.new()
-	picker.theme = shell.theme
-	shell.add_child(picker)
-	for attempt in 200:
-		if picker._indexed:
-			break
-		await create_timer(0.05).timeout
-	check(picker._indexed, "real picker loaded the game index")
-	if not picker._indexed:
-		quit(1)
+	root.size = Vector2i(1440, 940)
+	if args.has("--rooms-only"):
+		for location in AREAS:
+			for area_size in AreaOpen.SIZES:
+				await verify_room(location[0], location[1], area_size)
+		print("AREA-ROOM-CHECK ", "PASS" if failures == 0 else "FAIL (%d)" % failures)
+		quit(1 if failures else 0)
 		return
-	picker.position = Vector2i(10, 10)
-	picker.size = Vector2i(1340, 885)
+	var picker := AreaOpen.new()
+	picker.theme = UITheme.make()
+	root.add_child(picker)
+	await process_frame
 	await process_frame
 	var map := picker._map
-	map.fit()
-	check(map._to_game(map._to_screen(Vector2(-211.315, 2240.317))).distance_to(Vector2(-211.315, 2240.317)) < 0.02,
-		"overview still resolves the shop door outside the airport")
-	await capture(shots, "overview.png")
-
-	picker._jump_to_airport()
-	check(map._angled, "Airport preview shows the angled map")
-	var image_size := map.AIRPORT_MAP.get_size()
-	for landmark in LANDMARKS:
-		var expected: Vector2 = landmark[1]
-		var pixel: Vector2 = landmark[2]
-		var tile := map._airport_poster_rect()
-		var point := map._to_game(map._poster_to_screen(tile.position + pixel * tile.size / image_size))
-		var exists := AreaIndex.load_near(expected, 0.1).any(func(record: Dictionary) -> bool:
-			var p: Array = record.position
-			return record.model == landmark[0] and Vector2(p[0], p[1]).distance_to(expected) < 0.01)
-		check(exists and point.distance_to(expected) < 0.02,
-			"%s archive placement and picker pixel agree within %.4f m" % [landmark[0], point.distance_to(expected)])
-
-	var tile := map._airport_poster_rect()
-	var high_roof := map._poster_to_screen(tile.position + Vector2(619.167, 382.270) * tile.size / image_size)
-	check(map._pick_game(high_roof).distance_to(Vector2(-2450, -529)) < 0.02,
-		"18 m terminal roof picks the footprint below it")
-	var at := map._poster_to_screen(tile.position + OPEN_PIXEL * tile.size / image_size)
-	mouse_button(map, MOUSE_BUTTON_WHEEL_UP, at, true)
-	check(map._pick_game(at).distance_to(OPEN_POINT) < 0.02, "wheel zoom keeps the airport point under the cursor")
-	var before := map.center
-	mouse_button(map, MOUSE_BUTTON_RIGHT, at, true)
-	var drag := InputEventMouseMotion.new()
-	drag.position = at + Vector2(45, 25)
-	map._gui_input(drag)
-	mouse_button(map, MOUSE_BUTTON_RIGHT, drag.position, false)
-	check(map.center == before and map._pick_game(drag.position).distance_to(OPEN_POINT) < 0.02,
-		"right drag pans without changing the pick")
-	picker._jump_to_airport()
-	tile = map._airport_poster_rect()
-	at = map._poster_to_screen(tile.position + OPEN_PIXEL * tile.size / image_size)
-	mouse_button(map, MOUSE_BUTTON_LEFT, at, true)
-	mouse_button(map, MOUSE_BUTTON_LEFT, at, false)
-	check(map.center.distance_to(OPEN_POINT) < 0.02, "left click selects the intended airport spot")
-	var size_buttons := {}
-	for button in picker._readout.get_parent().get_children():
-		if button is Button and button.toggle_mode:
-			size_buttons[button.text] = button
-	for size in picker.SIZES:
-		var button: Button = size_buttons.get(str(size[0]))
-		if button == null:
-			check(false, "size button %s exists" % size[0])
-			continue
-		button.set_pressed_no_signal(true)
-		button.pressed.emit()
-		check(is_equal_approx(picker._radius, float(size[1])) and is_equal_approx(map.radius, float(size[1])),
-			"size button %s sets a %d m circle" % [size[0], int(size[1])])
-
-	## Left drag moves the circle with the cursor and lands where it is released.
-	var drag_from := at
-	var drag_to := at + Vector2(30, -20)
-	mouse_button(map, MOUSE_BUTTON_LEFT, drag_from, true)
-	var move := InputEventMouseMotion.new()
-	move.position = drag_to
-	map._gui_input(move)
-	mouse_button(map, MOUSE_BUTTON_LEFT, drag_to, false)
-	check(map.center.distance_to(map._pick_game(drag_to)) < 0.02 and map.center.distance_to(OPEN_POINT) > 1.0,
-		"left drag moves the circle to the release point")
-
-	## Middle drag pans like right drag: the view moves, the circle does not.
-	var placed := map.center
-	var origin_before: Vector2 = map.origin
-	mouse_button(map, MOUSE_BUTTON_MIDDLE, at, true)
-	var pan := InputEventMouseMotion.new()
-	pan.position = at + Vector2(-60, 35)
-	map._gui_input(pan)
-	mouse_button(map, MOUSE_BUTTON_MIDDLE, pan.position, false)
-	check(map.center == placed and map.origin != origin_before, "middle drag pans without moving the circle")
-
-	## Leonida overview: back to the whole map, circle kept.
-	picker._show_overview()
-	check(is_equal_approx(map.zoom, map._fit_zoom()) and map.center == placed,
-		"Leonida overview fits the whole map and keeps the circle")
-	var overview_button := false
-	for button in picker.find_children("*", "Button", true, false):
-		overview_button = overview_button or (button as Button).text == "Leonida overview"
-	check(overview_button, "Open area shows a Leonida overview button")
-
-	## Back to the intended spot for the detailed Open below.
-	picker._jump_to_airport()
-	tile = map._airport_poster_rect()
-	at = map._poster_to_screen(tile.position + OPEN_PIXEL * tile.size / image_size)
-	mouse_button(map, MOUSE_BUTTON_LEFT, at, true)
-	mouse_button(map, MOUSE_BUTTON_LEFT, at, false)
-	size_buttons["S"].set_pressed_no_signal(true)
-	size_buttons["S"].pressed.emit()
-	await capture(shots, "airport-picker.png")
-
-	picker._set_radius(80.0)
-	var opened := [""]
-	picker.picked.connect(func(path: String): opened[0] = path)
-	picker._open_btn.pressed.emit()
-	for attempt in 600:
-		if opened[0] != "":
-			break
-		await create_timer(0.2).timeout
-	check(opened[0] != "", "Open produced an editor room")
-	if opened[0] == "":
+	if not check(map.tiles.ok, "bundled map manifest loaded"):
 		quit(1)
 		return
-	var document: Dictionary = RoomDoc.read_json(opened[0].path_join("source.json"), {})
-	var selected: Array = document.get("center", [INF, INF])
-	check(Vector2(selected[0], selected[1]).distance_to(OPEN_POINT) < 0.02 and document.get("radius") == 80.0,
-		"room received the selected game coordinates and 80 m radius")
 
-	var ui := EditorUI.new()
-	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	shell.add_child(ui)
-	var error = ui.open_room(opened[0])
-	check(error == "" and ui.ed.doc.n > 0, "detailed room opened with %d slots" % ui.ed.doc.n)
-	## Wait for the game meshes the room needs (fetched in the background) and the editor to load them.
-	for attempt in 3000:
-		if not is_instance_valid(AreaFetch.live) and not ui.ed.models.busy() and ui.ed.models.done >= ui.ed.models.total:
-			break
-		await create_timer(0.2).timeout
-	var rendered := 0
-	var has_terminal_mesh := false
-	for slot in ui.ed.doc.n:
-		var model := str(ui.ed.doc.state(slot).model)
-		if ui.ed.models.templates.get(model) != null:
-			rendered += 1
-			has_terminal_mesh = has_terminal_mesh or model == "ap_07_nterminalc01"
-	check(has_terminal_mesh, "terminal uses an editor mesh")
-	check(rendered == ui.ed.doc.n, "every object in the 80 m room has a real mesh (%d of %d)" % [rendered, ui.ed.doc.n])
-	await create_timer(0.6).timeout
-	await capture(shots, "airport-editor.png")
+	if not args.has("--airport-only"):
+		var game_build: Dictionary = map.tiles.manifest.get("game_build", {})
+		check(not game_build.is_empty(), "manifest records the source game build")
+		if not game_build.is_empty():
+			var different := game_build.duplicate()
+			different.levels_size = int(game_build.levels_size) + 1
+			check(not map.tiles.build_differs(game_build) and map.tiles.build_differs(different),
+				"build mismatch uses the archive fingerprint")
+
+	if args.has("--offline"):
+		check(not picker._indexed and picker._open_btn.disabled and picker._set_game_btn.visible
+			and picker._status.text == "Set your game folder to open this area",
+			"clean install shows game setup and disables Open")
+	else:
+		await wait_for_index(picker)
+		check(picker._indexed and not picker._map_note.visible, "matching index is ready without a mismatch note")
+
+	var route: Array = [["Airport", AIRPORT]] if args.has("--airport-only") else AREAS
+	for location in route:
+		await stream_to(map, location[0], location[1])
+		verify_ground_click(map, location[0], location[1])
+	verify_terminal_roof(map)
+
+	if args.has("--offline"):
+		check(picker._open_btn.disabled and picker._status.text == "Set your game folder to open this area",
+			"browsing and placing the circle keep Open disabled")
+	report_time("frame interval", frames)
+	report_time("tile request to upload", map.tiles.latencies)
+	picker.queue_free()
+	await process_frame
+	if args.has("--rooms"):
+		for location in route:
+			for area_size in AreaOpen.SIZES:
+				await verify_room(location[0], location[1], area_size)
 	print("AIRPORT-PREVIEW-CHECK ", "PASS" if failures == 0 else "FAIL (%d)" % failures)
 	quit(1 if failures else 0)
+
+
+func wait_for_index(picker: AreaOpen) -> void:
+	for attempt in 200:
+		if picker._indexed:
+			return
+		await create_timer(0.05).timeout
+
+
+func stream_to(map: Control, label: String, point: Vector2) -> void:
+	map.fit()
+	await process_frame
+	map.fly_to(point, 3.0, 0.6)
+	var previous := Time.get_ticks_usec()
+	var covered := true
+	for tick in 120:
+		await process_frame
+		var now := Time.get_ticks_usec()
+		frames.append(now - previous)
+		previous = now
+		covered = visible_tiles_ready(map, false) and covered
+		if not map._fly.is_running() and visible_tiles_ready(map, true):
+			break
+	check(covered, label + " has a resident tile or ancestor throughout the zoom")
+	check(visible_tiles_ready(map, true), label + " finishes loading all visible street tiles")
+	var center_tile: Array = map.tiles.tiles_in(map.tiles.zmax, Rect2(point, Vector2.ZERO))
+	check(not center_tile.is_empty() and map.tiles.has_tile(map.tiles.zmax, center_tile[0].x, center_tile[0].y),
+		label + " has a street tile in the manifest")
+
+
+func visible_tiles_ready(map: Control, full_detail: bool) -> bool:
+	var tiles: MapTiles = map.tiles
+	var view: MapView = map.view
+	var z := tiles.level_for(1.0 / view.zoom)
+	for xy: Vector2i in tiles.tiles_in(z, view.visible_game_rect(map.size)):
+		if not tiles.has_tile(z, xy.x, xy.y):
+			continue
+		var lod := z
+		var x := xy.x
+		var y := xy.y
+		while tiles.texture(lod, x, y) == null:
+			if full_detail or lod == 0:
+				return false
+			lod -= 1
+			x >>= 1
+			y >>= 1
+	return true
+
+
+func verify_ground_click(map: Control, label: String, point: Vector2) -> void:
+	map.fit()
+	click(map, map.view.to_screen(point))
+	check(map.center.distance_to(point) <= TOLERANCE, label + " ground click agrees within 0.5 m")
+
+
+func verify_terminal_roof(map: Control) -> void:
+	var view: MapView = map.view
+	view.show_at(AIRPORT_ROOF, 3.0, map.size)
+	map.queue_redraw()
+	var on_roof := view.to_screen(AIRPORT_ROOF)
+	var id: int = map.pick_id(on_roof)
+	var places = JSON.parse_string(FileAccess.get_file_as_string("res://map/places.json"))
+	var terminal := false
+	if places is Array:
+		for row in places:
+			if int(row[0]) == id and row[2] == TERMINAL_ID:
+				terminal = true
+				break
+	click(map, on_roof)
+	check(terminal and map.center.distance_to(AIRPORT_FOOTPRINT) <= TOLERANCE,
+		"north terminal roof resolves to its footprint (%.3f m error)" % map.center.distance_to(AIRPORT_FOOTPRINT))
+
+
+func click(map: Control, position: Vector2) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.position = position
+	event.pressed = true
+	map._gui_input(event)
+	event.pressed = false
+	map._gui_input(event)
+
+
+func report_time(label: String, samples: PackedInt64Array) -> void:
+	if samples.is_empty():
+		check(false, label + " recorded at least one sample")
+		return
+	samples.sort()
+	var median := samples[ceili(samples.size() * 0.5) - 1] / 1000.0
+	var p95 := samples[ceili(samples.size() * 0.95) - 1] / 1000.0
+	print("PERF %s median %.2f ms p95 %.2f ms (%d samples)" % [label, median, p95, samples.size()])
+
+
+func verify_room(label: String, point: Vector2, area_size: Array) -> void:
+	var picker := AreaOpen.new()
+	picker.theme = UITheme.make()
+	root.add_child(picker)
+	await wait_for_index(picker)
+	var name := "%s %s" % [label, area_size[0]]
+	if not check(picker._indexed, name + " index ready"):
+		picker.queue_free()
+		return
+	verify_ground_click(picker._map, name, point)
+	for button in picker._readout.get_parent().get_children():
+		if button is Button and button.toggle_mode and button.text == area_size[0]:
+			button.set_pressed_no_signal(true)
+			button.pressed.emit()
+			break
+	check(is_equal_approx(picker._radius, float(area_size[1])), name + " size button set radius")
+	var opened := [""]
+	var errors := [""]
+	var ui := EditorUI.new()
+	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	picker.picked.connect(func(dir: String):
+		root.add_child(ui)
+		errors[0] = ui.open_room(dir)
+		opened[0] = dir)
+	picker._open_btn.pressed.emit()
+	for attempt in 1200:
+		if opened[0] != "":
+			break
+		await create_timer(0.1).timeout
+	if check(opened[0] != "" and errors[0] == "", name + " opened through the editor"):
+		var source: Dictionary = RoomDoc.read_json(opened[0].path_join("source.json"), {})
+		var center: Array = source.get("center", [INF, INF])
+		check(Vector2(center[0], center[1]).distance_to(point) <= TOLERANCE
+			and is_equal_approx(float(source.get("radius", 0.0)), float(area_size[1])),
+			name + " room persisted the picked center and radius")
+		for attempt in 6000:
+			if not is_instance_valid(AreaFetch.live) and not ui.ed.models.busy() and ui.ed.models.done >= ui.ed.models.total:
+				break
+			await create_timer(0.1).timeout
+		var missing := {}
+		for i in ui.ed.doc.n:
+			var model: String = ui.ed.doc.state(i).model
+			if ui.ed.models.templates.get(model) == null:
+				missing[model] = int(missing.get(model, 0)) + 1
+		check(ui.ed.doc.n > 0 and missing.is_empty(), "%s all %d slots have real meshes. Missing: %s"
+			% [name, ui.ed.doc.n, str(missing)])
+	if is_instance_valid(picker):
+		picker.queue_free()
+	if ui.is_inside_tree():
+		ui.queue_free()
+	else:
+		ui.free()
+	await process_frame
 
