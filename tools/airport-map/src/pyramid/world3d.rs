@@ -1,0 +1,315 @@
+//! Island build planning. Open ocean uses the background, so only coastal
+//! and inland geometry needs a detailed tile or extraction.
+
+use super::build::{ingest, load_fallback};
+use super::grid::{self, ZMAX};
+use super::placements::{self, Kind, Placement};
+use super::render::{Fallback, MARGIN_M};
+use super::texavg::TexCache;
+use crate::{Result, invalid};
+use std::collections::{BTreeSet, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub const BOUNDS: [f64; 4] = [grid::WEST, grid::SOUTH, grid::EAST, grid::NORTH];
+
+pub fn fallback() -> Result<Fallback> {
+    load_fallback(
+        Path::new("source/map-inputs/leonida-map/tiles/world-combined"),
+        Path::new("assets/map/leonida_relief.png"),
+    )
+}
+
+pub fn roof_detail(p: &Placement) -> bool {
+    p.kind == Kind::Structure && p.member.split('_')
+        .any(|part| matches!(part, "dtl" | "dtls" | "detail" | "details"))
+}
+
+pub fn detailed_tiles(fallback: &Fallback, table: &placements::Table) -> HashSet<(u32, u32)> {
+    let mut tiles = HashSet::new();
+    for y in 0..fallback.height {
+        for x in 0..fallback.width {
+            let h = fallback.z[y * fallback.width + x];
+            let [r, g, b, a] = fallback.rgba[y * fallback.width + x];
+            let water = i32::from(g) - i32::from(r) > 30 && i32::from(b) + 8 >= i32::from(g);
+            if !(h.is_finite() && h >= -16.0 || !h.is_finite() && a > 0 && !water) {
+                continue;
+            }
+            let wx = fallback.west + (x as f64 + 0.5) * fallback.spacing;
+            let wy = fallback.north - (y as f64 + 0.5) * fallback.spacing;
+            let margin = fallback.spacing;
+            tiles.extend(grid::tiles_touching([wx - margin, wy - margin, wx + margin, wy + margin]));
+        }
+    }
+    for p in table.placements.iter().filter(|p| p.kind == Kind::Structure && !roof_detail(p)) {
+        tiles.extend(grid::tiles_touching(p.footprint()));
+    }
+    tiles
+}
+
+pub fn visible_tiles(p: &Placement) -> impl Iterator<Item = (u32, u32)> {
+    let [w, s, e, n] = p.footprint();
+    grid::tiles_touching([w - MARGIN_M, s - MARGIN_M, e + MARGIN_M, n + MARGIN_M])
+}
+
+pub fn ingest_island(args: &[PathBuf]) -> Result<()> {
+    let [game, sixng, batch] = args else {
+        return Err(invalid("Usage: --map-3d --island --ingest-only <game-dir> <sixng.exe> <batch>").into());
+    };
+    let batch: usize = batch.to_str().ok_or_else(|| invalid("Invalid batch size"))?.parse()?;
+    if batch == 0 {
+        return Err(invalid("Batch size must be positive").into());
+    }
+    let area = Path::new("library/area-cache");
+    let table = placements::build(area, 8.0)?;
+    let tiles = detailed_tiles(&fallback()?, &table);
+    let needed: BTreeSet<String> = table.placements.iter()
+        .filter(|p| !roof_detail(p) && visible_tiles(p).any(|tile| tiles.contains(&tile)))
+        .map(|p| p.resource.clone()).collect();
+    let build = Path::new("build/map");
+    let work = PathBuf::from(format!("library/work/coverage/{}-{}", table.archive_size, table.archive_mtime));
+    if !work.join("ready").is_file() {
+        return Err(invalid(format!("The full game index is missing at {}", work.display())).into());
+    }
+    let textures = TexCache::open(&build.join("texavg.json"))?;
+    let mut report = Vec::new();
+    println!("island 3D: {} detailed tiles, {} resources before cache reuse", tiles.len(), needed.len());
+    let (_, failures) = ingest(
+        &needed, &build.join("cache"), &build.join("sixng"), &textures,
+        sixng, game, &work, batch, &mut report,
+    )?;
+    fs::write(build.join("map3d-ingest.json"), serde_json::to_vec_pretty(&failures)?)?;
+    println!("MAP-3D INGEST: {} extraction failures", failures.len());
+    for entry in report {
+        println!("{entry}");
+    }
+    Ok(())
+}
+
+
+use super::build::write_webp;
+use super::grid::TILE_PX;
+use super::preview3d::{building_tile, ground_tile, write_packed};
+use super::render::{self, LookStore, style};
+use super::water::Quads;
+use super::roads3d::Roads;
+use rayon::prelude::*;
+use std::collections::{BTreeMap, HashMap};
+use std::io::{BufRead, BufReader, Write};
+use std::time::Instant;
+
+const WORLD_VERSION: u32 = 7;
+const OVERVIEW_STEP: usize = 64;
+
+#[derive(Default)]
+struct Tile<'a> {
+    ground: Vec<&'a Placement>,
+    blocks: Vec<&'a Placement>,
+}
+
+fn owner(p: &Placement) -> Option<(u32, u32)> {
+    let [x, y, _] = p.position;
+    if x < BOUNDS[0] || x >= BOUNDS[2] || y <= BOUNDS[1] || y > BOUNDS[3] {
+        return None;
+    }
+    grid::tiles_touching([x, y, x, y]).next()
+}
+
+pub fn render_island(region: Option<[f64; 4]>) -> Result<()> {
+    let start = Instant::now();
+    let table = placements::build(Path::new("library/area-cache"), 8.0)?;
+    let fallback = fallback()?;
+    let roads = Roads::load()?;
+    let water = Quads::load(Path::new("source/map-inputs/leonida-map/world-data/water_quads/water_quads.json"))?;
+    let out = Path::new("map3d/island");
+    fs::create_dir_all(out)?;
+    fs::write(out.join(".gdignore"), [])?;
+    let cache_dir = Path::new("build/map/cache");
+    let mut tiles: BTreeMap<_, Tile<'_>> =
+        detailed_tiles(&fallback, &table).into_iter().map(|xy| (xy, Tile::default())).collect();
+    if let Some(region) = region {
+        let selected: HashSet<_> = grid::tiles_touching(region).collect();
+        tiles.retain(|xy, _| selected.contains(xy));
+    }
+    if tiles.is_empty() {
+        return Err(invalid("No detailed island tiles intersect the region").into());
+    }
+    let mut available = HashMap::new();
+    let mut absent = BTreeSet::new();
+    for p in table.placements.iter().filter(|p| !roof_detail(p)) {
+        let reaches = visible_tiles(p).any(|xy| tiles.contains_key(&xy));
+        if !reaches {
+            continue;
+        }
+        if !*available.entry(p.resource.as_str()).or_insert_with(|| super::preview3d::cache_path(cache_dir, p).is_file()) {
+            absent.insert(p.resource.as_str());
+            continue;
+        }
+        if p.kind == Kind::Terrain {
+            for xy in visible_tiles(p) {
+                if let Some(job) = tiles.get_mut(&xy) {
+                    job.ground.push(p);
+                }
+            }
+        } else if let Some(job) = owner(p).and_then(|xy| tiles.get_mut(&xy)) {
+            job.blocks.push(p);
+        }
+    }
+
+    let overview = write_overview(out, &fallback, &roads)?;
+    let checkpoint = Path::new("build/map/map3d-published.jsonl");
+    // Cache availability belongs in the resume key so a later extraction
+    // naturally replaces previews generated with coarse ground.
+    let signature = format!("{WORLD_VERSION}/{}-{}-{}",
+        table.archive_size, table.archive_mtime,
+        super::hash_bytes(absent.iter().copied().collect::<Vec<_>>().join("\n").as_bytes()));
+    let mut done = read_checkpoint(checkpoint, out, &signature)?;
+    done.retain(|xy, _| tiles.contains_key(xy));
+    let mut journal = fs::OpenOptions::new().append(true).create(true).open(checkpoint)?;
+    let mut groups = BTreeMap::new();
+    for (&xy, job) in &tiles {
+        if !done.contains_key(&xy) {
+            groups.entry((xy.0 / 2, xy.1 / 2)).or_insert_with(Vec::new).push((xy, job));
+        }
+    }
+    let groups: Vec<_> = groups.into_values().collect();
+    println!("map3d: {} tiles ({} already built), {} absent resources", tiles.len(), done.len(), absent.len());
+    for batch in groups.chunks(8) {
+        let looks = LookStore::default();
+        let results: Vec<_> = batch.par_iter().map(|tasks| {
+            let coordinates: Vec<_> = tasks.iter().map(|(xy, _)| *xy).collect();
+            let mut placements: Vec<_> = tasks.iter().flat_map(|(_, job)| job.ground.iter().copied()).collect();
+            placements.sort_unstable_by_key(|p| p.pid);
+            placements.dedup_by_key(|p| p.pid);
+            let (bins, materials, stats) =
+                render::prepare_block(&coordinates, &placements, cache_dir, &looks, &mut HashMap::new());
+            tasks.iter().zip(bins).map(|(&(xy, job), mut tris)| -> Result<_> {
+                let (x, y) = xy;
+                let b = grid::bounds(ZMAX, x, y);
+                let margin = MARGIN_M;
+                let quads = water.near([b[0] - margin, b[1] - margin, b[2] + margin, b[3] + margin]);
+                tris.retain_mut(render::PTri::prepare_preview_ground);
+                let raster = render::rasterize(&tris, &materials, b[0], b[3]);
+                drop(tris);
+                let (rgb, heights) = ground_tile(&raster, &fallback, &quads, b, Some(&roads));
+                drop(raster);
+                let (mesh, roofs, walls, skipped) =
+                    building_tile(job.blocks.iter().copied(), cache_dir, b, BOUNDS, false)?;
+                let name = format!("{x}_{y}");
+                let texture = format!("{name}.webp");
+                let height_file = format!("{name}.height");
+                let mesh_file = format!("{name}.mesh");
+                write_webp(&out.join(&texture), &rgb, TILE_PX, 90.0)?;
+                write_packed(&out.join(&height_file), &heights)?;
+                if !mesh.is_empty() {
+                    write_packed(&out.join(&mesh_file), &mesh)?;
+                }
+                let row = serde_json::json!({
+                    "xy": [x, y], "bounds": b, "ground": texture, "height": height_file,
+                    "blocks": if mesh.is_empty() { "" } else { &mesh_file },
+                    "roof_triangles": roofs, "wall_triangles": walls,
+                    "skipped_without_surfaces": skipped,
+                    "missing_ground_members": &stats.missing_members,
+                });
+                Ok((xy, row))
+            }).collect::<Result<Vec<_>>>().map_err(|err| err.to_string())
+        }).collect();
+        for result in results {
+            for (xy, row) in result.map_err(invalid)? {
+                serde_json::to_writer(&mut journal, &(&signature, &row))?;
+                journal.write_all(b"\n")?;
+                done.insert(xy, row);
+            }
+        }
+        journal.flush()?;
+        if done.len() % 128 < batch.len() * 4 || done.len() == tiles.len() {
+            println!("map3d: {}/{} tiles, {:.1}s elapsed", done.len(), tiles.len(), start.elapsed().as_secs_f64());
+        }
+    }
+    let rows: Vec<_> = tiles.keys().map(|xy| &done[xy]).collect();
+    let count = |key: &str| rows.iter().filter_map(|row| row[key].as_u64()).sum::<u64>();
+    let missing_ground: BTreeSet<_> = rows.iter()
+        .flat_map(|row| row["missing_ground_members"].as_array().into_iter().flatten())
+        .filter_map(serde_json::Value::as_str).collect();
+    let manifest = serde_json::json!({
+        "version": 2, "bounds": BOUNDS, "tiles": rows, "overview": overview,
+        "height_side": 129, "height_step": 2, "tile_metres": grid::tile_metres(ZMAX),
+        "cols": grid::cols(ZMAX), "rows": grid::rows(ZMAX),
+        "heading_deg": grid::HEADING_DEG, "pitch_scale": grid::PITCH_SCALE,
+        "sun": render::SUN, "ocean_rgb": style::WATER_DEEP,
+        "game_build": {"levels_size": table.archive_size, "levels_mtime": table.archive_mtime},
+    });
+    let temp = out.join("manifest.tmp");
+    fs::write(&temp, serde_json::to_vec(&manifest)?)?;
+    fs::rename(temp, out.join("manifest.json"))?;
+    fs::write("build/map/map3d-render-missing.json", serde_json::to_vec_pretty(&serde_json::json!({
+        "absent_resources": absent, "missing_ground_members": missing_ground,
+    }))?)?;
+    let bytes = fs::read_dir(out)?.try_fold(0, |sum, file| Ok::<_, std::io::Error>(sum + file?.metadata()?.len()))?;
+    println!("MAP-3D ISLAND: {} tiles, {} roof and {} wall triangles on disk, {bytes} bytes, {:.2}s",
+        tiles.len(), count("roof_triangles"), count("wall_triangles"), start.elapsed().as_secs_f64());
+    println!("MAP-3D COVERAGE: {} absent resources, {} unresolved ground members", absent.len(), missing_ground.len());
+    Ok(())
+}
+
+fn read_checkpoint(path: &Path, out: &Path, key: &str)
+    -> Result<BTreeMap<(u32, u32), serde_json::Value>>
+{
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(err) => return Err(err.into()),
+    };
+    let mut done = BTreeMap::new();
+    for line in BufReader::new(file).lines() {
+        let line = line?;
+        let Ok((signature, row)) = serde_json::from_str::<(String, serde_json::Value)>(&line) else { continue };
+        if signature != key {
+            continue;
+        }
+        let has_file = |field| row[field].as_str().is_some_and(|file| file.is_empty() || out.join(file).is_file());
+        if has_file("ground") && has_file("height") && has_file("blocks") {
+            let xy = (row["xy"][0].as_u64().unwrap_or(0) as u32, row["xy"][1].as_u64().unwrap_or(0) as u32);
+            done.insert(xy, row);
+        }
+    }
+    Ok(done)
+}
+
+fn write_overview(out: &Path, fallback: &Fallback, roads: &Roads) -> Result<serde_json::Value> {
+    let mut rgb = Vec::with_capacity(3 * fallback.width * fallback.height);
+    let roads = roads.overview(fallback.west, fallback.north, fallback.width, fallback.height, fallback.spacing);
+    for (i, (&z, &rgba)) in fallback.z.iter().zip(&fallback.rgba).enumerate() {
+        let [r, g, b, a] = rgba;
+        let water = i32::from(g) - i32::from(r) > 30 && i32::from(b) + 8 >= i32::from(g);
+        let colour = if water {
+            let depth = if z.is_finite() { (-z).max(0.15) } else { 60.0 };
+            render::water_colour(depth, 1.0 - (-depth / 6.0).exp()).map(render::lin_srgb)
+        } else if a == 0 {
+            style::UNKNOWN
+        } else if roads[i].at_ground(z) && roads[i].road > 48 {
+            style::ASPHALT
+        } else {
+            render::style_ground([r, g, b])
+        };
+        rgb.extend_from_slice(&colour);
+    }
+    let art = webp::Encoder::from_rgb(&rgb, fallback.width as u32, fallback.height as u32).encode(78.0);
+    fs::write(out.join("overview.webp"), &*art)?;
+    let cols = ((BOUNDS[2] - BOUNDS[0]) as usize).div_ceil(OVERVIEW_STEP) + 1;
+    let rows = ((BOUNDS[3] - BOUNDS[1]) as usize).div_ceil(OVERVIEW_STEP) + 1;
+    let mut heights = Vec::with_capacity(cols * rows * 4);
+    for y in 0..rows {
+        for x in 0..cols {
+            let wx = BOUNDS[0] + (x * OVERVIEW_STEP) as f64;
+            let wy = BOUNDS[3] - (y * OVERVIEW_STEP) as f64;
+            let z = fallback.sample(wx, wy).0.unwrap_or(0.0).max(0.0);
+            heights.extend_from_slice(&z.to_le_bytes());
+        }
+    }
+    write_packed(&out.join("overview.height"), &heights)?;
+    Ok(serde_json::json!({
+        "ground": "overview.webp", "height": "overview.height", "cols": cols, "rows": rows,
+        "step": OVERVIEW_STEP,
+    }))
+}

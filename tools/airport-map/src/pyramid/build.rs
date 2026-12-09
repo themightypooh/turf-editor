@@ -103,7 +103,7 @@ fn overlaps(a: [f64; 4], b: [f64; 4]) -> bool {
 
 /// Run sixng over the missing resources in small batches; reduce each batch
 /// into the mesh cache and leave nothing but texture stubs behind.
-fn ingest(
+pub(super) fn ingest(
     needed: &BTreeSet<String>,
     cache_dir: &Path,
     root: &Path,

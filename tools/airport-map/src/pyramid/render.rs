@@ -43,6 +43,8 @@ pub(super) mod style {
     pub const GRASS_EDGE: [u8; 3] = [173, 186, 166];
     pub const SAND: [u8; 3] = [178, 175, 156];
     pub const DIRT: [u8; 3] = [152, 153, 136];
+    /// Wet sand at the waterline (3D terrain only).
+    pub const WET_SAND: [u8; 3] = [160, 155, 137];
     pub const WATER_SHALLOW: [u8; 3] = [128, 168, 172];
     pub const WATER_DEEP: [u8; 3] = [88, 131, 146];
     pub const SHORE: [u8; 3] = [196, 208, 200];
@@ -75,6 +77,25 @@ pub fn style_ground(c: [u8; 3]) -> [u8; 3] {
     } else {
         style::CONCRETE
     }
+}
+
+/// Terrain material layers: pale beige layers are beach sand or dunes even
+/// though their hue sits near olive. Olive grass and scrub are far darker with
+/// much less blue. Map-art fallback colours keep [style_ground], where pale
+/// beige marks urban ground rather than sand.
+pub fn style_terrain(c: [u8; 3]) -> [u8; 3] {
+    let [r, g, b] = c.map(i32::from);
+    let luma = (2126 * r + 7152 * g + 722 * b) / 10000;
+    let sat = r.max(g).max(b) - r.min(g).min(b);
+    if r >= g && g >= b && luma > 150 && sat >= 14 && b * 100 >= r * 80 {
+        return style::SAND;
+    }
+    // Darker warm beige with plenty of blue is wet sand or packed dirt, not
+    // olive lawn; neutral grey pavement (low saturation) is left alone.
+    if r >= g && g >= b && luma > 100 && sat >= 24 && b * 100 >= r * 70 {
+        return style::WET_SAND;
+    }
+    style_ground(c)
 }
 
 pub(super) fn roof_colour(light: f64) -> [u8; 3] {
@@ -269,7 +290,7 @@ pub fn prepare_block(
         let res_looks: Vec<u32> = res.looks.iter().map(|l| {
             *look_index.entry(l.hash.clone()).or_insert_with(|| match store.get(cache_dir, &l.hash) {
                 Some(map) => {
-                    let styled = l.colours.map(style_ground);
+                    let styled = l.colours.map(style_terrain);
                     looks.push(BlockLook { map, colours: styled.map(lin), grass: styled.map(is_grass) });
                     (looks.len() - 1) as u32
                 }
@@ -835,4 +856,27 @@ pub fn render_tile(
         }
     }
     TileOut { x: tx, y: ty, rgb, pick_h, pick_id, land_px, hole_px, fallback_px, water_px }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{style, style_ground, style_terrain};
+
+    #[test]
+    fn beach_sand_is_not_lawn() {
+        for c in [[208, 201, 189], [213, 202, 189], [200, 187, 174], [194, 183, 168]] {
+            assert_eq!(style_terrain(c), style::SAND, "{c:?}");
+            assert_ne!(style_ground(c), style::SAND, "map art keeps its old meaning {c:?}");
+        }
+        for c in [[145, 141, 109], [126, 111, 93]] {
+            assert_eq!(style_terrain(c), style::WET_SAND, "wet sand {c:?}");
+        }
+        for c in [[133, 127, 117], [126, 124, 118], [158, 156, 150]] {
+            assert_eq!(style_terrain(c), style_ground(c), "pavement {c:?}");
+        }
+        for c in [[99, 112, 59], [107, 108, 60], [106, 117, 65], [128, 123, 84]] {
+            let styled = style_terrain(c);
+            assert!(styled == style::GRASS || styled == style::GRASS_DARK, "{c:?}");
+        }
+    }
 }

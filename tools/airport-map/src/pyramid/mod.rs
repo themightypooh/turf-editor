@@ -8,8 +8,10 @@ pub mod grid;
 pub mod placements;
 pub mod preview3d;
 pub mod render;
+mod roads3d;
 pub mod texavg;
 pub mod water;
+pub mod world3d;
 
 /// FNV-1a 64: deterministic across runs and machines (state hashes).
 pub fn hash_bytes(bytes: &[u8]) -> u64 {

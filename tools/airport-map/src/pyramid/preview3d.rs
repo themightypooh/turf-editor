@@ -17,6 +17,11 @@ const AIRPORT: [f64; 4] = [-2752.0, -640.0, -2368.0, -320.0];
 const HEIGHT_STEP: usize = 2;
 const HEIGHT_SIDE: usize = TILE_PX / (HEIGHT_STEP * 2) + 1;
 const MIN_ROOF_AREA: f64 = 10.0;
+/// Procedural street detail drawn from the source lane graph: a light curb
+/// edge, white lane dividers and a yellow centre line in muted paint tones.
+const CURB: [u8; 3] = [182, 189, 187];
+const PAINT_WHITE: [u8; 3] = [222, 226, 222];
+const PAINT_YELLOW: [u8; 3] = [216, 190, 108];
 type Point = [f64; 3];
 type Face = [Point; 3];
 type VertexKey = [i64; 3];
@@ -26,15 +31,33 @@ fn intersects(a: [f64; 4], b: [f64; 4]) -> bool {
     a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
 }
 
+fn parse_region(coordinates: &Path) -> Result<[f64; 4]> {
+    let text = coordinates.to_str().ok_or_else(|| invalid("Invalid region"))?;
+    let values = text.split(',').map(str::parse).collect::<std::result::Result<Vec<f64>, _>>()?;
+    let [w, s, e, n]: [f64; 4] = values.try_into().map_err(|_| invalid("Use --region west,south,east,north"))?;
+    if ![w, s, e, n].into_iter().all(f64::is_finite) || w >= e || s >= n {
+        return Err(invalid("Map bounds must be finite and in west,south,east,north order").into());
+    }
+    Ok([w, s, e, n])
+}
+
 pub fn build(args: &[PathBuf]) -> Result<()> {
+    if let Some((flag, world_args)) = args.split_first()
+        && flag.as_os_str() == "--island"
+    {
+        return match world_args {
+            [] => super::world3d::render_island(None),
+            [flag, coordinates] if flag.as_os_str() == "--region" => {
+                super::world3d::render_island(Some(parse_region(coordinates)?))
+            }
+            [flag, rest @ ..] if flag.as_os_str() == "--ingest-only" => super::world3d::ingest_island(rest),
+            _ => Err(invalid("Usage: --map-3d --island [--region west,south,east,north]").into()),
+        };
+    }
     let region = match args {
         [] => AIRPORT,
-        [flag, coordinates] if flag.as_os_str() == "--region" => {
-            let text = coordinates.to_str().ok_or_else(|| invalid("Invalid region"))?;
-            let values = text.split(',').map(str::parse).collect::<std::result::Result<Vec<f64>, _>>()?;
-            values.try_into().map_err(|_| invalid("Use --region west,south,east,north"))?
-        }
-        _ => return Err(invalid("Usage: --map-3d [--region west,south,east,north]").into()),
+        [flag, coordinates] if flag.as_os_str() == "--region" => parse_region(coordinates)?,
+        _ => return Err(invalid("Usage: --map-3d [--region west,south,east,north] or --map-3d --island").into()),
     };
     if region != AIRPORT {
         return Err(invalid("--map-3d is limited to the airport: -2752,-640,-2368,-320").into());
@@ -85,8 +108,8 @@ pub fn build(args: &[PathBuf]) -> Result<()> {
         bins[0].retain_mut(render::PTri::prepare_preview_ground);
         let raster = render::rasterize(&bins[0], &materials, b[0], b[3]);
         let quads = water.near([b[0] - m, b[1] - m, b[2] + m, b[3] + m]);
-        let (rgb, heights) = ground_tile(&raster, &fallback, &quads, b);
-        let (vertices, roofs, walls, skipped) = building_tile(buildings.iter().copied().filter(here), cache_dir, b, bounds)?;
+        let (rgb, heights) = ground_tile(&raster, &fallback, &quads, b, None);
+        let (vertices, roofs, walls, skipped) = building_tile(buildings.iter().copied().filter(here), cache_dir, b, bounds, true)?;
         let name = format!("{x}_{y}");
         let texture = format!("{name}.webp");
         let height_file = format!("{name}.height");
@@ -114,12 +137,12 @@ pub fn build(args: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 
-fn cache_path(cache_dir: &Path, p: &Placement) -> PathBuf {
+pub(super) fn cache_path(cache_dir: &Path, p: &Placement) -> PathBuf {
     let offset = p.resource.rsplit('@').next().unwrap_or(&p.resource);
     cache_dir.join(format!("{offset}.tmc"))
 }
 
-fn write_packed(path: &Path, data: &[u8]) -> Result<()> {
+pub(super) fn write_packed(path: &Path, data: &[u8]) -> Result<()> {
     let mut packed = (data.len() as u32).to_le_bytes().to_vec();
     zstd::stream::copy_encode(data, &mut packed, 5)?;
     fs::write(path, packed)?;
@@ -130,11 +153,19 @@ fn water_at(quads: &[&WaterQuad], x: f64, y: f64) -> f32 {
     quads.iter().filter(|q| q.covers(x, y)).map(|q| q.z).fold(f32::NEG_INFINITY, f32::max)
 }
 
-fn ground_tile(
+pub(super) fn ground_tile(
     raster: &render::Raster, fallback: &Fallback, quads: &[&WaterQuad], b: [f64; 4],
+    roads: Option<&super::roads3d::Roads>,
 ) -> (Vec<u8>, Vec<u8>) {
     let mut colours = vec![[0.0; 3]; OUT_W * OUT_W];
     let mut wet = vec![false; OUT_W * OUT_W];
+    let road_colour = style::ASPHALT.map(render::srgb_lin);
+    let shoulder_colour = CURB.map(render::srgb_lin);
+    let white_colour = PAINT_WHITE.map(render::srgb_lin);
+    let yellow_colour = PAINT_YELLOW.map(render::srgb_lin);
+    let road_pixels = roads.map(|roads| roads.tile(
+        b[0] - MARGIN_M, b[3] + MARGIN_M, OUT_W, grid::MAX_MPP,
+    )).unwrap_or_default();
     for y in 0..OUT_W {
         for x in 0..OUT_W {
             let i = y * OUT_W + x;
@@ -166,6 +197,23 @@ fn ground_tile(
                 wet[i] = true;
                 let depth = (water - z).min(60.0);
                 colours[i] = render::water_colour(depth, 1.0 - (-depth / 6.0).exp());
+            } else if let Some(road) = road_pixels.get(i).filter(|road| road.at_ground(z)) {
+                // Strong source paint stays visible on the simplified asphalt.
+                let [r, g, b] = colours[i];
+                if 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.49 {
+                    let asphalt = f32::from(road.road) / 255.0;
+                    let shoulder = f32::from(road.shoulder - road.road) / 255.0;
+                    for c in 0..3 {
+                        colours[i][c] = colours[i][c] * (1.0 - asphalt - shoulder)
+                            + road_colour[c] * asphalt + shoulder_colour[c] * shoulder;
+                    }
+                    let white = f32::from(road.white) / 255.0 * 0.85;
+                    let yellow = f32::from(road.yellow) / 255.0 * 0.85;
+                    for c in 0..3 {
+                        colours[i][c] = colours[i][c] * (1.0 - white) + white_colour[c] * white;
+                        colours[i][c] = colours[i][c] * (1.0 - yellow) + yellow_colour[c] * yellow;
+                    }
+                }
             }
         }
     }
@@ -272,8 +320,8 @@ fn keep_roofs(faces: &[(Face, f64, Point)]) -> Vec<bool> {
     components.into_iter().map(|i| !has_main_roof || roof[i]).collect()
 }
 
-fn building_tile<'a>(
-    placements: impl Iterator<Item = &'a Placement>, cache_dir: &Path, bounds: [f64; 4], clip: [f64; 4],
+pub(super) fn building_tile<'a>(
+    placements: impl Iterator<Item = &'a Placement>, cache_dir: &Path, bounds: [f64; 4], clip: [f64; 4], strict: bool,
 ) -> Result<(Vec<u8>, usize, usize, Vec<String>)> {
     let mut vertices = Vec::new();
     let (mut roofs, mut walls) = (0, 0);
@@ -285,14 +333,27 @@ fn building_tile<'a>(
         if p.member.split('_').any(|part| matches!(part, "dtl" | "dtls" | "detail" | "details")) {
             continue;
         }
-        let mesh = cache::read(&cache_path(cache_dir, p))?;
+        let mesh = match cache::read(&cache_path(cache_dir, p)) {
+            Ok(mesh) => mesh,
+            Err(err) if strict => return Err(err),
+            Err(_) => {
+                skipped.push(p.member.clone());
+                continue;
+            }
+        };
         if mesh.members.is_empty() {
             skipped.push(p.member.clone());
             continue;
         }
         let member = mesh.members.iter().find(|m| m.name == p.member)
-            .or_else(|| (mesh.members.len() == 1).then(|| &mesh.members[0]))
-            .ok_or_else(|| invalid(format!("Missing roof member {} ({})", p.member, p.resource)))?;
+            .or_else(|| (mesh.members.len() == 1).then(|| &mesh.members[0]));
+        let Some(member) = member else {
+            if strict {
+                return Err(invalid(format!("Missing roof member {} ({})", p.member, p.resource)).into());
+            }
+            skipped.push(p.member.clone());
+            continue;
+        };
         let points: Vec<_> = member.verts.iter().map(|v| p.place(v.p)).collect();
         let base = points.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
         let mut faces = Vec::new();
