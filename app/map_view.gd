@@ -73,6 +73,12 @@ func center_on(game: Vector2, view: Vector2) -> void:
 	origin = _p * plane(game) - view * 0.5 / zoom
 
 
+## Centre on a game point at an absolute zoom (screen px per metre).
+func show_at(game: Vector2, z: float, viewport_size: Vector2) -> void:
+	zoom = clamp_zoom(z, viewport_size)
+	center_on(game, viewport_size)
+
+
 ## Change zoom keeping the game point under a screen point still.
 func zoom_about(screen: Vector2, z: float, view: Vector2) -> void:
 	var keep := to_game(screen)

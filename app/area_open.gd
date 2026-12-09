@@ -15,6 +15,9 @@ const SIZES := [
 const HEAVY := 3000
 
 var _status: Label
+var _set_game_btn: Button
+var _game_dialog: FileDialog
+var _map_note: Label
 var _readout: Label
 var _query: LineEdit
 var _list: ItemList
@@ -86,9 +89,19 @@ func _ready() -> void:
 	_open_btn.disabled = true
 	bar.add_child(_open_btn)
 
-	_status = UITheme.label("Loading the mapâ€¦")
+	var status_row := UITheme.row(8)
+	col.add_child(status_row)
+	_status = UITheme.label("")
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	col.add_child(_status)
+	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	status_row.add_child(_status)
+	_set_game_btn = UITheme.button("Set game folder", "", "Choose the folder containing levels.rpf")
+	_set_game_btn.pressed.connect(_choose_game)
+	status_row.add_child(_set_game_btn)
+	_map_note = UITheme.label("")
+	_map_note.add_theme_color_override("font_color", UITheme.TEXT2)
+	_map_note.hide()
+	col.add_child(_map_note)
 	_build_loading(col)
 
 	var split := HBoxContainer.new()
@@ -108,14 +121,45 @@ func _ready() -> void:
 	split.add_child(_list)
 
 	popup_centered()
-	_load_map()
+	_map.set_overview_fallback(preload("res://assets/map/leonida_relief.png"))
 	_restore_last()
+	_start_index()
+
+
+func _start_index() -> void:
+	_indexed = false
+	_map_note.hide()
+	_refresh_readout()
+	var has_game := not ModelLoad.saved_game().is_empty()
+	_set_game_btn.visible = not has_game
+	_query.placeholder_text = "Jump to: int_sho_3, parking_meter, or -211, 2240" if has_game else "Jump to coordinates, e.g. -211, 2240"
+	if not has_game:
+		_status.text = "Set your game folder to open this area"
+		return
+	_status.text = "Loading the game index..."
 	_thread.start(_index_job)
 
 
-func _load_map() -> void:
-	_map.set_texture(preload("res://assets/map/leonida_relief.png"))
-	_status.text = "Loading the map…" if _map.tiles.ok else "The detailed map is missing (res://map). Showing the overview only."
+func _choose_game() -> void:
+	if _game_dialog == null:
+		_game_dialog = FileDialog.new()
+		_game_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
+		_game_dialog.access = FileDialog.ACCESS_FILESYSTEM
+		_game_dialog.use_native_dialog = true
+		_game_dialog.title = "Choose the folder containing levels.rpf"
+		_game_dialog.dir_selected.connect(_game_selected)
+		add_child(_game_dialog)
+	_game_dialog.popup_centered_ratio(0.6)
+
+
+func _game_selected(directory: String) -> void:
+	if not FileAccess.file_exists(directory.path_join(ModelLoad.ARCHIVE)):
+		_status.text = "Choose the folder containing levels.rpf"
+		return
+	var config := ModelLoad.load_cfg()
+	config.set_value("library", "game", directory)
+	ModelLoad.save_cfg(config)
+	_start_index()
 
 
 func _last_path() -> String:
@@ -157,9 +201,12 @@ func _indexed_done(err: String) -> void:
 		return
 	if err != "":
 		_status.text = err
+		_set_game_btn.show()
 		return
 	_indexed = true
-	_open_btn.disabled = false
+	var index: Dictionary = RoomDoc.read_json(AreaIndex.blocks_path(), {})
+	_map_note.text = "The map may be slightly out of date."
+	_map_note.visible = _map.tiles.build_differs(index.get("fingerprint", {}))
 	var total := 0
 	for row in AreaIndex.block_table():
 		total += int(row.get("count", 0))
@@ -206,6 +253,7 @@ func _on_moved(final: bool) -> void:
 func _refresh_readout() -> void:
 	var c := _map.center
 	var text := "  %.0f, %.0f  Â·  %d m radius" % [c.x, c.y, int(_radius)]
+	_open_btn.disabled = true
 	if _indexed:
 		var n := AreaIndex.count_near(c, _radius)
 		text += "  Â·  %d placements inside" % n
@@ -219,9 +267,6 @@ func _refresh_readout() -> void:
 
 
 func _search() -> void:
-	if not _indexed:
-		_status.text = "Still indexing. Search works once it's done."
-		return
 	var q := _query.text.strip_edges()
 	var coords = AreaIndex.parse_coords(q)
 	if coords != null:
@@ -229,6 +274,8 @@ func _search() -> void:
 		_map.center = Vector2(coords[0], coords[1])
 		_map.fly_to(_map.center, 1.0)
 		_refresh_readout()
+		return
+	if not _indexed:
 		return
 	_hits = AreaIndex.search_all(q, 40)
 	_list.clear()
@@ -533,8 +580,9 @@ class _Map extends Control:
 	func _exit_tree() -> void:
 		tiles.shutdown()
 
-	func set_texture(t: Texture2D) -> void:
+	func set_overview_fallback(t: Texture2D) -> void:
 		tex = t
+		tiles.prime_overview()
 		fit()
 
 	func _fit_zoom() -> float:
@@ -549,8 +597,7 @@ class _Map extends Control:
 	func show_at(game: Vector2, z: float) -> void:
 		if _fly and _fly.is_valid():
 			_fly.kill()
-		view.zoom = view.clamp_zoom(z, size)
-		view.center_on(game, size)
+		view.show_at(game, z, size)
 		queue_redraw()
 
 	## Glide to a game point: zoom changes in log space so it feels even.
@@ -609,6 +656,8 @@ class _Map extends Control:
 					center = _pick_game(mb.position)
 					moved.emit(false)
 				else:
+					if _drag == "place":
+						center = _pick_game(mb.position)
 					_drag = ""
 					moved.emit(true)
 				queue_redraw()

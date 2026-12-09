@@ -54,6 +54,28 @@ func _init() -> void:
 	ok = bounds.has_area() and (not _present[0].is_empty() or not _present[zmax].is_empty())
 
 
+## Archive size and timestamp are shared by the renderer and AreaIndex.
+func build_differs(index: Dictionary) -> bool:
+	var built: Dictionary = manifest.get("game_build", {})
+	if built.is_empty() or index.is_empty():
+		return false
+	return (int(built.get("levels_size", -1)) != int(index.get("levels_size", -1))
+		or int(built.get("levels_mtime", -1)) != int(index.get("levels_mtime", -1)))
+
+
+## Keep the coarsest tiles ready before the first draw, including on a cold launch.
+func prime_overview() -> void:
+	if not ok:
+		return
+	for tile in _present[0]:
+		var key := "0/" + str(tile)
+		if _tex.has(key):
+			continue
+		var image := _load_image(key)
+		if image != null:
+			_tex[key] = [ImageTexture.create_from_image(image), _frame]
+
+
 func tile_metres(z: int) -> float:
 	return 0.5 * float(1 << (zmax - z)) * tile_px
 
@@ -115,11 +137,14 @@ func request(z: int, x: int, y: int, high := false) -> void:
 	_pending[key] = WorkerThreadPool.add_task(_decode.bind(key), high, "map tile")
 
 
-func _decode(key: String) -> void:
+func _load_image(key: String) -> Image:
 	var bytes := FileAccess.get_file_as_bytes(ROOT.path_join("t").path_join(key + ".tile"))
 	var img := Image.new()
-	if bytes.is_empty() or img.load_webp_from_buffer(bytes) != OK:
-		img = null
+	return img if not bytes.is_empty() and img.load_webp_from_buffer(bytes) == OK else null
+
+
+func _decode(key: String) -> void:
+	var img := _load_image(key)
 	_lock.lock()
 	_ready.append([key, img])
 	_lock.unlock()
@@ -149,7 +174,7 @@ func poll() -> bool:
 			changed = true
 			if _requested_at.has(key):
 				latencies.append(Time.get_ticks_usec() - int(_requested_at[key]))
-				_requested_at.erase(key)
+		_requested_at.erase(key)
 	if not leftover.is_empty():
 		_lock.lock()
 		_ready = leftover + _ready

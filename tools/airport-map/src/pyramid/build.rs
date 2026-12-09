@@ -444,6 +444,10 @@ pub fn cmd_build(args: &[PathBuf]) -> Result<()> {
     }
     let manifest = serde_json::json!({
         "version": RENDER_VERSION,
+        "game_build": {
+            "levels_size": table.archive_size,
+            "levels_mtime": table.archive_mtime,
+        },
         "bounds": [grid::WEST, grid::SOUTH, grid::EAST, grid::NORTH],
         "tile_px": TILE_PX,
         "zmax": ZMAX,
