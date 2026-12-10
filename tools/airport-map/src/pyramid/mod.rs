@@ -4,6 +4,7 @@
 mod audit3d;
 pub mod build;
 pub mod cache;
+mod clay3d;
 pub mod glbx;
 pub mod grid;
 pub mod placements;

@@ -123,7 +123,18 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::time::Instant;
 
-const WORLD_VERSION: u32 = 16;
+const WORLD_VERSION: u32 = 18;
+
+/// Thread time spent in each bake stage, printed at the end of a run.
+static STAGE_NANOS: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+const STAGES: [&str; 6] = ["ground meshes", "ground raster", "webp", "buildings", "clay", "scenery+write"];
+
+fn timed<T>(stage: usize, work: impl FnOnce() -> T) -> T {
+    let start = Instant::now();
+    let value = work();
+    STAGE_NANOS[stage].fetch_add(start.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+    value
+}
 const OVERVIEW_STEP: usize = 64;
 
 #[derive(Default)]
@@ -211,6 +222,9 @@ pub fn render_island(regions: &[[f64; 4]]) -> Result<()> {
         BTreeMap::new()
     };
     done.retain(|xy, _| tiles.contains_key(xy));
+    if std::env::var_os("TURF_MAP3D_REBUILD").is_some() {
+        done.clear();
+    }
     let mut journal = fs::OpenOptions::new().append(true).create(true).open(checkpoint)?;
     if WORLD_VERSION == 16 {
         // Only ownership tiles for the freeway decks and discarded façade
@@ -245,53 +259,69 @@ pub fn render_island(regions: &[[f64; 4]]) -> Result<()> {
             let mut placements: Vec<_> = tasks.iter().flat_map(|(_, job)| job.ground.iter().copied()).collect();
             placements.sort_unstable_by_key(|p| p.pid);
             placements.dedup_by_key(|p| p.pid);
-            let (bins, materials, stats) =
-                render::prepare_block(&coordinates, &placements, cache_dir, &looks, &mut HashMap::new());
+            let (bins, materials, stats) = timed(0, ||
+                render::prepare_block(&coordinates, &placements, cache_dir, &looks, &mut HashMap::new()));
             tasks.iter().zip(bins).map(|(&(xy, job), mut tris)| -> Result<_> {
                 let (x, y) = xy;
                 let b = grid::bounds(ZMAX, x, y);
                 let margin = MARGIN_M;
                 let quads = water.near([b[0] - margin, b[1] - margin, b[2] + margin, b[3] + margin]);
-                tris.retain_mut(render::PTri::prepare_preview_ground);
-                let raster = render::rasterize(&tris, &materials, b[0], b[3]);
-                drop(tris);
-                let (rgb, heights) = ground_tile(&raster, &fallback, &quads, b, Some(&roads));
-                drop(raster);
+                let (rgb, heights) = timed(1, || {
+                    tris.retain_mut(render::PTri::prepare_preview_ground);
+                    let raster = render::rasterize(&tris, &materials, b[0], b[3]);
+                    drop(tris);
+                    ground_tile(&raster, &fallback, &quads, b, Some(&roads))
+                });
                 let name = format!("{x}_{y}");
                 let texture = format!("{name}.webp");
-                write_webp(&out.join(&texture), &rgb, TILE_PX + 2 * GROUND_GUTTER, 90.0)?;
+                timed(2, || write_webp(&out.join(&texture), &rgb, TILE_PX + 2 * GROUND_GUTTER, 90.0))?;
                 if let Some(row) = reusable_geometry.get(&xy) {
                     return Ok((xy, row.clone()));
                 }
                 let (decks, structures): (Vec<_>, Vec<_>) =
                     job.blocks.iter().copied().partition(|p| transport_deck(p));
                 let terrain = Some((&fallback, quads.as_slice()));
-                let (mesh, roofs, walls, mut skipped) =
-                    building_tile(structures.into_iter(), cache_dir, b, BOUNDS, false, terrain, Some(&roads))?;
-                let (deck_mesh, deck_roofs, deck_walls, deck_skipped) =
-                    building_tile(decks.into_iter(), cache_dir, b, BOUNDS, false, terrain, Some(&roads))?;
+                let (mesh, roofs, walls, mut skipped) = timed(3, ||
+                    building_tile(structures.into_iter(), cache_dir, b, BOUNDS, false, terrain, Some(&roads)))?;
+                let (deck_mesh, deck_roofs, deck_walls, deck_skipped) = timed(3, ||
+                    building_tile(decks.into_iter(), cache_dir, b, BOUNDS, false, terrain, Some(&roads)))?;
                 skipped.extend(deck_skipped);
                 let deck_file = format!("{name}.decks");
                 if !deck_mesh.is_empty() {
                     write_packed(&out.join(&deck_file), &deck_mesh)?;
                 }
+                let reach = scenery3d::CROWN_REACH;
+                let lanes = roads.lanes([b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach]);
+                let clay = timed(4, || super::clay3d::tile(job.blocks.iter().copied(), cache_dir, b, BOUNDS, &lanes, transport_deck))?;
+                let clay_file = format!("{name}.clay");
+                if !clay.bytes.is_empty() {
+                    timed(4, || write_packed(&out.join(&clay_file), &clay.bytes))?;
+                }
+                let scenery_start = Instant::now();
                 let height_file = format!("{name}.height");
                 let mesh_file = format!("{name}.mesh");
                 let scenery_file = format!("{name}.scenery");
                 let instances = scenery.get(&xy).map(Vec::as_slice).unwrap_or_default();
-                let scenery_count = scenery3d::write(&out.join(&scenery_file), instances, b, &heights)?;
+                let written = scenery3d::write(&out.join(&scenery_file), instances, b, &heights, &lanes)?;
+                let scenery_count = written.count;
                 write_packed(&out.join(&height_file), &heights)?;
                 if !mesh.is_empty() {
                     write_packed(&out.join(&mesh_file), &mesh)?;
                 }
+                STAGE_NANOS[5].fetch_add(scenery_start.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
                 let row = serde_json::json!({
                     "xy": [x, y], "bounds": b, "ground": texture, "height": height_file,
                     "blocks": if mesh.is_empty() { "" } else { &mesh_file },
                     "roof_triangles": roofs, "wall_triangles": walls,
                     "decks": if deck_mesh.is_empty() { "" } else { &deck_file },
                     "deck_triangles": deck_roofs + deck_walls,
+                    "clay": if clay.bytes.is_empty() { "" } else { &clay_file },
+                    "clay_triangles": clay.triangles,
+                    "clay_lane_triangles": clay.lane_triangles,
                     "scenery": if scenery_count == 0 { "" } else { &scenery_file },
                     "scenery_count": scenery_count,
+                    "scenery_road_removed": written.removed,
+                    "scenery_road_trimmed": written.trimmed,
                     "skipped_without_surfaces": skipped,
                     "missing_ground_members": &stats.missing_members,
                 });
@@ -333,6 +363,10 @@ pub fn render_island(regions: &[[f64; 4]]) -> Result<()> {
     let bytes = fs::read_dir(out)?.try_fold(0, |sum, file| Ok::<_, std::io::Error>(sum + file?.metadata()?.len()))?;
     println!("MAP-3D ISLAND: {} tiles, {} roof and {} wall triangles on disk, {bytes} bytes, {:.2}s",
         tiles.len(), count("roof_triangles"), count("wall_triangles"), start.elapsed().as_secs_f64());
+    println!("MAP-3D CLAY: {} detail triangles, {} dropped from lanes", count("clay_triangles"), count("clay_lane_triangles"));
+    let stages: Vec<_> = STAGES.iter().zip(&STAGE_NANOS)
+        .map(|(name, nanos)| format!("{name} {:.1}s", nanos.load(std::sync::atomic::Ordering::Relaxed) as f64 * 1e-9)).collect();
+    println!("MAP-3D STAGES (thread time): {}", stages.join(", "));
     println!("MAP-3D COVERAGE: {} absent resources, {} unresolved ground members, {} scenery instances, {} freeway deck triangles",
         absent.len(), missing_ground.len(), count("scenery_count"), count("deck_triangles"));
     Ok(())

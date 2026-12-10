@@ -18,6 +18,18 @@ const BLOCK_BYTES_PER_TRIANGLE := 72
 ## Large roof meshes upload in pieces, one per frame, to avoid frame spikes.
 const BLOCK_CHUNK_TRIANGLES := 32768
 const STREAM_ZOOM := 0.7
+## Screen pixels per metre where a tile's vegetation switches to the close
+## (layered sprig cards) and mid (jagged bough fans) levels; below the mid
+## threshold it uses light cross-cards. 12% hysteresis stops flicker.
+const FOLIAGE_CLOSE_PPM := 4.0
+const FOLIAGE_MID_PPM := 1.1
+const FOLIAGE_HYSTERESIS := 1.12
+## Close-range clay detail (the real building meshes from the local cache):
+## tiles whose nearest point reaches this many screen pixels per metre swap
+## their Tier 2 blocks for it, nearest first, within a triangle budget.
+const CLAY_PPM := 2.6
+const CLAY_HYSTERESIS := 1.15
+const CLAY_TRIANGLE_BUDGET := 2600000
 const UPDATE_USEC := 65000
 
 const OVERVIEW_SHADER := """
@@ -63,6 +75,7 @@ void fragment() {
 
 const PART_TERRAIN := 1
 const PART_BLOCKS := 2
+const PART_CLAY := 4
 
 var _path := ""
 var _tiles := {}
@@ -71,6 +84,8 @@ var _wanted_blocks := {}
 var _ordered: Array[Vector2i] = []
 var _loaded := {}
 var _blocks_loaded := {}
+var _wanted_clay := {}
+var _clay_loaded := {}
 var _bad := {}
 var _jobs := {}
 var _results: Array = []
@@ -91,6 +106,8 @@ var _full_canopy := false
 var _next_update := 0
 var _previous_center := Vector2.INF
 var _previous_zoom := 0.0
+## Vegetation level of detail of each resident tile.
+var _tile_lod := {}
 var _previous_viewport := Vector2.ZERO
 var _staging_bytes := 0
 var _mask_dirty := false
@@ -151,6 +168,7 @@ func setup(path: String, manifest: Dictionary, origin: Vector2, building_materia
 	material.set_shader_parameter("deep_water", deep_water)
 	material.set_shader_parameter("ocean", deep_water)
 	_overview_material = material
+	_scenery.prepare()
 	var instance := MeshData.instance(arrays, material)
 	instance.position = Vector3(_corner.x, -0.16, _corner.y)
 	add_child(instance)
@@ -182,9 +200,9 @@ func ground_height(point: Vector2) -> float:
 
 func update_view(center: Vector2, zoom: float, viewport_size: Vector2) -> void:
 	var full := zoom >= 3.0
-	if full != _full_canopy:
-		_full_canopy = full
-		Scenery.display_detail(get_tree(), full)
+	var full_changed := full != _full_canopy
+	_full_canopy = full
+	_update_foliage_lods(full_changed)
 	var now := Time.get_ticks_usec()
 	var moved := center.distance_squared_to(_previous_center) >= 24.0 * 24.0
 	var resized := viewport_size != _previous_viewport
@@ -211,9 +229,63 @@ func update_view(center: Vector2, zoom: float, viewport_size: Vector2) -> void:
 				and not _jobs.has(xy) and not _bad.has(xy):
 			if not _start(xy, PART_BLOCKS, _block_bytes(xy)):
 				break
+	for xy in _ordered:
+		if _jobs.size() >= MAX_JOBS:
+			break
+		if _wanted_clay.has(xy) and _loaded.has(xy) and not _clay_loaded.has(xy) \
+				and not _jobs.has(xy) and not _bad.has(xy):
+			if not _start(xy, PART_CLAY, int(_tiles[xy].get("clay_triangles", 0)) * BLOCK_BYTES_PER_TRIANGLE):
+				break
 	if _mask_dirty:
 		_mask.update(_atlas)
 		_mask_dirty = false
+
+
+## Pixels per metre at the nearest point of a tile, from the live camera.
+func _tile_pixels_per_metre(xy: Vector2i) -> float:
+	var viewport := get_viewport()
+	var camera := viewport.get_camera_3d() if viewport != null else null
+	if camera == null:
+		return 1.0
+	var height_px := maxf(1.0, viewport.get_visible_rect().size.y)
+	if camera.projection == Camera3D.PROJECTION_ORTHOGONAL:
+		return height_px / maxf(0.001, camera.size)
+	var eye := to_local(camera.global_position)
+	var at := _corner + Vector2(xy) * _tile_size
+	var ground := ground_height(at + Vector2.ONE * _tile_size * 0.5)
+	var nearest := Vector3(clampf(eye.x, at.x, at.x + _tile_size), clampf(eye.y, ground, ground + 18.0),
+		clampf(eye.z, at.y, at.y + _tile_size))
+	var distance := maxf(1.0, eye.distance_to(nearest))
+	return height_px / (2.0 * distance * tan(deg_to_rad(camera.fov) * 0.5))
+
+
+func _foliage_lod(xy: Vector2i, current: int, sticky := true) -> int:
+	var ppm := _tile_pixels_per_metre(xy)
+	var up := FOLIAGE_HYSTERESIS if sticky else 1.0
+	var close := FOLIAGE_CLOSE_PPM * (1.0 / up if current == Scenery.Foliage.CLOSE else up)
+	var mid := FOLIAGE_MID_PPM * (1.0 / up if current <= Scenery.Foliage.MID else up)
+	if ppm >= close:
+		return Scenery.Foliage.CLOSE
+	return Scenery.Foliage.MID if ppm >= mid else Scenery.Foliage.FAR
+
+
+func _update_foliage_lods(full_changed: bool) -> void:
+	for xy: Vector2i in _loaded:
+		var current: int = _tile_lod.get(xy, Scenery.Foliage.MID)
+		var lod := _foliage_lod(xy, current)
+		if lod != current or full_changed:
+			_tile_lod[xy] = lod
+			_scenery.apply_lod(_loaded[xy], lod, _full_canopy)
+
+
+## Vegetation triangles drawn by resident tiles, and the tiles at each level.
+func foliage_stats() -> Array:
+	var triangles := 0
+	var levels := [0, 0, 0]
+	for xy: Vector2i in _loaded:
+		triangles += _scenery.foliage_triangles(_loaded[xy])
+		levels[int(_tile_lod.get(xy, 1))] += 1
+	return [triangles, levels]
 
 
 func _start(xy: Vector2i, part: int, bytes: int) -> bool:
@@ -257,16 +329,37 @@ func _prioritize(center: Vector2, zoom: float, viewport_size: Vector2) -> void:
 		_wanted_blocks[xy] = true
 		block_bytes += bytes
 
+	# Clay detail for the closest tiles, nearest first, within its own budget.
+	var clay_left := CLAY_TRIANGLE_BUDGET
+	var previous_clay := _wanted_clay.duplicate()
+	_wanted_clay.clear()
+	for xy in _ordered:
+		var triangles := int(_tiles[xy].get("clay_triangles", 0))
+		if triangles == 0 or triangles > clay_left:
+			continue
+		var threshold := CLAY_PPM / CLAY_HYSTERESIS if previous_clay.has(xy) else CLAY_PPM
+		if _tile_pixels_per_metre(xy) < threshold:
+			continue
+		_wanted_clay[xy] = true
+		clay_left -= triangles
+
 	for xy in _blocks_loaded.keys():
 		if not _wanted_blocks.has(xy):
 			_blocks_loaded[xy].queue_free()
 			_blocks_loaded.erase(xy)
+	for xy in _clay_loaded.keys():
+		if not _wanted_clay.has(xy):
+			_clay_loaded[xy].queue_free()
+			_clay_loaded.erase(xy)
+			_show_blocks(xy, true)
 	for xy in _loaded.keys():
 		if _wanted.has(xy):
 			continue
 		_loaded[xy].queue_free()
 		_loaded.erase(xy)
+		_tile_lod.erase(xy)
 		_blocks_loaded.erase(xy)
+		_clay_loaded.erase(xy)
 		_atlas.set_pixel(xy.x, xy.y, Color.BLACK)
 		_mask_dirty = true
 
@@ -314,6 +407,13 @@ func _decode(xy: Vector2i, tile: Dictionary, part: int) -> void:
 			for first in range(0, block_triangles, BLOCK_CHUNK_TRIANGLES):
 				blocks.append(MeshData.blocks(raw, first, mini(BLOCK_CHUNK_TRIANGLES, block_triangles - first)))
 		valid = valid and (block_triangles == 0 or (not blocks.is_empty() and not blocks.any(func(a: Array) -> bool: return a.is_empty())))
+	if part & PART_CLAY:
+		var clay_triangles := int(tile.get("clay_triangles", 0))
+		var raw := MeshData.read_packed(_path.path_join(tile.clay), clay_triangles * 48)
+		if raw.size() == clay_triangles * 48:
+			for first in range(0, clay_triangles, BLOCK_CHUNK_TRIANGLES):
+				blocks.append(MeshData.blocks(raw, first, mini(BLOCK_CHUNK_TRIANGLES, clay_triangles - first)))
+		valid = valid and not blocks.is_empty() and not blocks.any(func(a: Array) -> bool: return a.is_empty())
 
 	_result_lock.lock()
 	_results.append([xy, part, valid, image, terrain, blocks, scenery, decks])
@@ -335,6 +435,11 @@ func _upload_one() -> void:
 	_jobs.erase(xy)
 	_staging_bytes -= int(job[2])
 	if not result[2]:
+		if part & PART_CLAY:
+			# The Tier 2 blocks stay; only the close detail is unavailable.
+			_tiles[xy]["clay_triangles"] = 0
+			push_warning("Could not stream clay detail for 3D tile %s" % str(xy))
+			return
 		_bad[xy] = true
 		push_warning("Could not stream 3D tile %s; using the coarse surface" % str(xy))
 		return
@@ -350,7 +455,9 @@ func _upload_one() -> void:
 		material.set_shader_parameter("ground", ImageTexture.create_from_image(result[3]))
 		material.set_shader_parameter("night", _night)
 		node.add_child(MeshData.instance(result[4], material))
-		_scenery.attach(result[6], node, _full_canopy)
+		var lod := _foliage_lod(xy, Scenery.Foliage.MID, false)
+		_tile_lod[xy] = lod
+		_scenery.attach(result[6], node, _full_canopy, lod)
 		if not result[7].is_empty():
 			node.add_child(MeshData.instance(result[7], _blocks_material))
 		add_child(node)
@@ -363,9 +470,23 @@ func _upload_one() -> void:
 		if not _wanted_blocks.has(xy) or not _loaded.has(xy) or _blocks_loaded.has(xy):
 			return
 		var holder := Node3D.new()
+		holder.visible = not _clay_loaded.has(xy)
 		_loaded[xy].add_child(holder)
 		_blocks_loaded[xy] = holder
-		_pending.append([xy, holder, result[5], int(job[1])])
+		_pending.append([xy, holder, result[5], int(job[1]), false])
+	if part & PART_CLAY:
+		if not _wanted_clay.has(xy) or not _loaded.has(xy) or _clay_loaded.has(xy):
+			return
+		var clay := Node3D.new()
+		_loaded[xy].add_child(clay)
+		_clay_loaded[xy] = clay
+		_pending.append([xy, clay, result[5], int(job[1]), true])
+
+
+## Tier 2 blocks show whenever a tile has no clay detail drawn over them.
+func _show_blocks(xy: Vector2i, shown: bool) -> void:
+	if _blocks_loaded.has(xy) and is_instance_valid(_blocks_loaded[xy]):
+		_blocks_loaded[xy].visible = shown
 
 
 ## Adds one piece of a block mesh; true when a frame's upload was spent.
@@ -373,13 +494,17 @@ func _upload_chunk() -> bool:
 	while not _pending.is_empty():
 		var entry: Array = _pending[0]
 		var xy: Vector2i = entry[0]
-		if not is_instance_valid(entry[1]) or _blocks_loaded.get(xy) != entry[1]:
+		var clay: bool = entry[4]
+		if not is_instance_valid(entry[1]) or (_clay_loaded if clay else _blocks_loaded).get(xy) != entry[1]:
 			_pending.pop_front()
 			continue
 		var chunks: Array = entry[2]
 		entry[1].add_child(MeshData.instance(chunks.pop_front(), _blocks_material))
 		if chunks.is_empty():
 			_pending.pop_front()
+			if clay:
+				# Swap only once the whole clay mesh is in, so no building blinks.
+				_show_blocks(xy, false)
 			if measure_loads:
 				block_latency_usec.append(Time.get_ticks_usec() - int(entry[3]))
 		return true
@@ -401,7 +526,10 @@ func residency() -> Array:
 	var blocks := 0
 	for xy in _wanted_blocks:
 		blocks += int(_blocks_loaded.has(xy) and not _uploading(xy))
-	return [_wanted.size(), resident, _wanted_blocks.size(), blocks]
+	var clay := 0
+	for xy in _wanted_clay:
+		clay += int(_clay_loaded.has(xy) and not _uploading(xy))
+	return [_wanted.size(), resident, _wanted_blocks.size(), blocks, _wanted_clay.size(), clay]
 
 
 func resident_triangles() -> Array:
@@ -411,10 +539,15 @@ func resident_triangles() -> Array:
 	var decks := 0
 	for xy in _loaded:
 		decks += int(_tiles[xy].get("deck_triangles", 0))
+	var clay := 0
 	for xy in _blocks_loaded:
+		if _clay_loaded.has(xy) and not _uploading(xy):
+			continue
 		roofs += int(_tiles[xy].roof_triangles)
 		walls += int(_tiles[xy].wall_triangles)
-	return [terrain, roofs, walls, decks]
+	for xy in _clay_loaded:
+		clay += int(_tiles[xy].get("clay_triangles", 0))
+	return [terrain, roofs, walls, decks, clay]
 
 
 func _exit_tree() -> void:

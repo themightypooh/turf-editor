@@ -145,7 +145,7 @@ func _frame() -> void:
 
 func _settled() -> bool:
 	var r: Array = _map._stream.residency()
-	return r[0] == r[1] and r[2] == r[3] and _map._stream._jobs.is_empty()
+	return r[0] == r[1] and r[2] == r[3] and r[4] == r[5] and _map._stream._jobs.is_empty()
 
 
 ## Eased travel through the real camera smoothing, sampling every frame.
@@ -240,8 +240,8 @@ func _capture_island(output: String, region_check: bool) -> int:
 		var r: Array = _map._stream.residency()
 		var t: Array = _map._stream.resident_triangles()
 		var settle_ms := Time.get_ticks_msec() - start
-		print("ISLAND SHOT %s: ground %d/%d, blocks %d/%d, %d ms; triangles terrain %d roofs %d walls %d decks %d" %
-			[shot[0], r[1], r[0], r[3], r[2], settle_ms, t[0], t[1], t[2], t[3]])
+		print("ISLAND SHOT %s: ground %d/%d, blocks %d/%d, clay %d/%d, %d ms; triangles terrain %d roofs %d walls %d decks %d clay %d" %
+			[shot[0], r[1], r[0], r[3], r[2], r[5], r[4], settle_ms, t[0], t[1], t[2], t[3], t[4]])
 		if not _settled():
 			printerr("%s did not finish streaming within %d ms" % [shot[0], SETTLE_MS])
 			failed = true
@@ -255,6 +255,8 @@ func _capture_island(output: String, region_check: bool) -> int:
 		for i in 24:
 			await _frame()
 		print("ISLAND SHOT %s settled GPU ms " % shot[0], _stats(_gpu.slice(first_gpu)))
+		var foliage: Array = _map._stream.foliage_stats()
+		print("ISLAND SHOT %s foliage triangles %d, tiles close/mid/far %s" % [shot[0], foliage[0], str(foliage[1])])
 		var image := _viewport.get_texture().get_image()
 		if image == null or image.is_empty() or image.save_png(output.path_join(shot[0] + ".png")) != OK:
 			printerr("Could not capture ", shot[0])

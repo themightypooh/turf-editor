@@ -1,9 +1,16 @@
 ## Generates one small mesh per placement class and instances it by tile.
+## Vegetation (palms, coastal thicket, broadleaf, conifers, scrub) comes from
+## map3d_foliage.gd: stand-ins built from the real plants, three levels of detail.
 extends RefCounted
 
+const Foliage := preload("res://app/map3d_foliage.gd")
 const STRIDE := 28
-const TYPES := 15
-const CANOPY_GROUP := "turf_island_canopy_lod"
+## Placement kinds the tile format knows; the low byte of each kind word.
+const TYPES := 17
+## Prop mesh slots; vegetation forms follow them.
+const PROPS := 15
+const SLOTS := PROPS + Foliage.FORMS
+const FOLIAGE_META := "foliage_form"
 const BARK := Color("#625c4c")
 const LEAF := Color("#698857")
 const FIR := Color("#55775b")
@@ -25,6 +32,7 @@ void fragment() {
 var _meshes: Array[ArrayMesh] = []
 var _lamp: ShaderMaterial
 var _night := 0.0
+var _foliage := Foliage.new()
 
 
 func set_night(night: float) -> void:
@@ -34,18 +42,26 @@ func set_night(night: float) -> void:
 	_lamp.set_shader_parameter("night", night)
 
 
+## Builds the leaf atlas and foliage meshes ahead of the first tile.
+func prepare() -> void:
+	_foliage.mesh(0, Foliage.CLOSE)
+
+
 ## The buffer is built on the streaming worker. MultiMesh expects three
-## rows of a 3x4 transform, followed by the instance's RGBA multiplier.
+## rows of a 3x4 transform, followed by the instance's RGBA multiplier for
+## props, or the species tint (custom data) for vegetation.
 static func decode(raw: PackedByteArray) -> Array:
 	var groups := []
 	var surplus := []
 	var seen := []
-	for kind in TYPES:
+	for slot in SLOTS:
 		groups.append(PackedFloat32Array())
 		surplus.append(PackedFloat32Array())
 		seen.append({})
 	for at in range(0, raw.size(), STRIDE):
-		var kind := raw.decode_u32(at + 24)
+		var word := raw.decode_u32(at + 24)
+		var kind := word & 0xFF
+		var species := (word >> 8) & 0xFF
 		if kind >= TYPES:
 			return []
 		var pos := Vector3(raw.decode_float(at), raw.decode_float(at + 4), raw.decode_float(at + 8))
@@ -53,59 +69,98 @@ static func decode(raw: PackedByteArray) -> Array:
 		var height := raw.decode_float(at + 16)
 		var yaw := raw.decode_float(at + 20)
 		var transform := Basis(Vector3.UP, yaw).scaled(Vector3(width, height, width))
-		var shade := 0.88 + 0.12 * absf(sin(pos.x * 1.91 + pos.z * 5.73))
+		var plant := Foliage.form(kind, species)
+		var slot := kind if plant < 0 else PROPS + plant
+		var color := Color.WHITE
+		if plant >= 0:
+			color = Foliage.tint(kind, species, pos)
+		else:
+			var shade := 0.88 + 0.12 * absf(sin(pos.x * 1.91 + pos.z * 5.73))
+			color = Color(shade, shade, shade, 1.0)
 		var record := PackedFloat32Array([
 			transform.x.x, transform.y.x, transform.z.x, pos.x,
 			transform.x.y, transform.y.y, transform.z.y, pos.y,
 			transform.x.z, transform.y.z, transform.z.z, pos.z,
-			shade, shade, shade, 1.0,
+			color.r, color.g, color.b, color.a,
 		])
-		if kind <= 2:
-			var spacing := 2.7 if kind == 0 else 5.0
+		if plant >= 0:
+			var spacing := Foliage.thin_spacing(plant)
 			var cell := Vector2i(floori(pos.x / spacing), floori(pos.z / spacing))
-			if seen[kind].has(cell):
-				surplus[kind].append_array(record)
+			if seen[slot].has(cell):
+				surplus[slot].append_array(record)
 				continue
-			seen[kind][cell] = true
-		groups[kind].append_array(record)
+			seen[slot][cell] = true
+		groups[slot].append_array(record)
 	var counts := PackedInt32Array()
-	for kind in TYPES:
-		counts.append(groups[kind].size() / 16)
-		groups[kind].append_array(surplus[kind])
+	for slot in SLOTS:
+		counts.append(groups[slot].size() / 16)
+		groups[slot].append_array(surplus[slot])
 	return [groups, counts]
 
 
-static func display_detail(tree: SceneTree, detail: bool) -> void:
-	for node: MultiMeshInstance3D in tree.get_nodes_in_group(CANOPY_GROUP):
-		node.multimesh.visible_instance_count = -1 if detail else int(node.get_meta("canopy_count"))
+static func _visible(lod: int, detail: bool, thinned: int, total: int) -> int:
+	if lod == Foliage.CLOSE or (lod == Foliage.MID and detail) or thinned >= total:
+		return -1
+	return thinned
 
 
-func attach(data: Array, parent: Node3D, detail: bool) -> void:
+func attach(data: Array, parent: Node3D, detail: bool, lod := Foliage.MID) -> void:
 	if data.is_empty():
 		return
 	var groups: Array = data[0]
 	var counts: PackedInt32Array = data[1]
-	for kind in groups.size():
-		var buffer: PackedFloat32Array = groups[kind]
+	for slot in groups.size():
+		var buffer: PackedFloat32Array = groups[slot]
 		if buffer.is_empty():
 			continue
-		if _meshes.is_empty():
-			_build_meshes()
 		var instances := MultiMesh.new()
 		instances.transform_format = MultiMesh.TRANSFORM_3D
-		instances.use_colors = true
-		instances.mesh = _meshes[kind]
+		var node := MultiMeshInstance3D.new()
+		if slot >= PROPS:
+			instances.use_custom_data = true
+			instances.mesh = _foliage.mesh(slot - PROPS, lod)
+			node.set_meta(FOLIAGE_META, slot - PROPS)
+			node.set_meta("canopy_count", counts[slot])
+			node.set_meta("lod", lod)
+		else:
+			if _meshes.is_empty():
+				_build_meshes()
+			instances.use_colors = true
+			instances.mesh = _meshes[slot]
 		instances.instance_count = buffer.size() / 16
 		instances.buffer = buffer
-		var node := MultiMeshInstance3D.new()
+		if slot >= PROPS:
+			instances.visible_instance_count = _visible(lod, detail, counts[slot], instances.instance_count)
 		node.multimesh = instances
-		if counts[kind] < instances.instance_count:
-			node.set_meta("canopy_count", counts[kind])
-			node.add_to_group(CANOPY_GROUP)
-			instances.visible_instance_count = -1 if detail else counts[kind]
-		if kind != 5:
+		if slot != 5:
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		parent.add_child(node)
+
+
+## Swaps every vegetation MultiMesh under a tile to another level of detail.
+func apply_lod(parent: Node3D, lod: int, detail: bool) -> void:
+	for child in parent.get_children():
+		var node := child as MultiMeshInstance3D
+		if node == null or not node.has_meta(FOLIAGE_META):
+			continue
+		var instances := node.multimesh
+		if int(node.get_meta("lod")) != lod:
+			instances.mesh = _foliage.mesh(int(node.get_meta(FOLIAGE_META)), lod)
+			node.set_meta("lod", lod)
+		instances.visible_instance_count = _visible(lod, detail, int(node.get_meta("canopy_count")), instances.instance_count)
+
+
+## Vegetation triangles drawn under a tile at its current level of detail.
+func foliage_triangles(parent: Node3D) -> int:
+	var total := 0
+	for child in parent.get_children():
+		var node := child as MultiMeshInstance3D
+		if node == null or not node.has_meta(FOLIAGE_META):
+			continue
+		var instances := node.multimesh
+		var shown := instances.instance_count if instances.visible_instance_count < 0 else instances.visible_instance_count
+		total += shown * _foliage.triangles(int(node.get_meta(FOLIAGE_META)), int(node.get_meta("lod")))
+	return total
 
 
 func _build_meshes() -> void:
@@ -116,7 +171,7 @@ func _build_meshes() -> void:
 	material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	_lamp = _shader_material(LAMP_SHADER)
 	set_night(_night)
-	for kind in TYPES:
+	for kind in PROPS:
 		var mesh := SurfaceTool.new()
 		mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
 		mesh.set_material(_lamp if kind == 4 else material)

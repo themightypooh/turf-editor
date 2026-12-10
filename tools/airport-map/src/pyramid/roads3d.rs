@@ -400,6 +400,50 @@ impl Roads {
     }
 }
 
+/// A paved carriageway as scenery clearance sees it: centreline ends with
+/// their surface heights, and half widths at the start, middle and end.
+#[derive(Clone, Copy, Debug)]
+pub struct Lane {
+    pub a: [f32; 3],
+    pub b: [f32; 3],
+    pub radius: [f32; 3],
+}
+
+impl Lane {
+    /// Horizontal distance from a point to the outside of the shoulder
+    /// (negative on the road) and the road surface height beside it. The
+    /// width tapers exactly as the ground raster paints it.
+    pub fn edge(&self, x: f32, y: f32) -> (f32, f32) {
+        let [ax, ay, az] = self.a;
+        let [bx, by, bz] = self.b;
+        let (dx, dy) = (bx - ax, by - ay);
+        let length = dx.hypot(dy).max(1e-3);
+        let (px, py) = (x - ax, y - ay);
+        let t = ((px * dx + py * dy) / (length * length)).clamp(0.0, 1.0);
+        let distance = (px - dx * t).hypot(py - dy * t);
+        let taper = (length * 0.5).min(6.0);
+        let start = (1.0 - t * length / taper).max(0.0);
+        let end = (1.0 - (1.0 - t) * length / taper).max(0.0);
+        let [r0, rc, r1] = self.radius;
+        let radius = rc + (r0 - rc) * start + (r1 - rc) * end;
+        (distance - radius - SHOULDER, az + (bz - az) * t)
+    }
+}
+
+impl Roads {
+    /// Every carriageway whose shoulder comes within `bounds` (W, S, E, N).
+    pub fn lanes(&self, bounds: [f64; 4]) -> Vec<Lane> {
+        let mut ids: Vec<usize> = grid::tiles_touching(bounds)
+            .flat_map(|xy| self.by_tile.get(&xy).into_iter().flatten().copied()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter().map(|i| &self.strips[i]).filter(|strip| {
+            let [w, s, e, n] = strip.bounds(0.0).map(f64::from);
+            e >= bounds[0] && w <= bounds[2] && n >= bounds[1] && s <= bounds[3]
+        }).map(|strip| Lane { a: strip.a, b: strip.b, radius: strip.radius }).collect()
+    }
+}
+
 impl Junction {
     fn clear_markings(self, west: f32, north: f32, step: f32, side: usize, pixels: &mut [RoadPixel]) {
         let [x, y, z] = self.position;

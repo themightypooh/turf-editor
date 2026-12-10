@@ -210,29 +210,48 @@ impl<'a> Walls<'a> {
         Self { faces, bins }
     }
 
+    /// Grid cells sampled for the plan segment p→q: its ends and middle.
+    fn cells(p: [f64; 2], q: [f64; 2]) -> [(i64, i64); 3] {
+        [0.0, 0.5, 1.0].map(|t| {
+            let c = [p[0] + (q[0]-p[0]) * t, p[1] + (q[1]-p[1]) * t];
+            ((c[0] / PROBE_CELL).floor() as i64, (c[1] / PROBE_CELL).floor() as i64)
+        })
+    }
+
+    /// The plan line where facet i cuts the level z, if it spans it.
+    fn section(&self, i: u32, z: f64) -> Option<([f64; 2], [f64; 2])> {
+        let f = self.faces[i as usize];
+        let mut ends = [[0.0; 2]; 2];
+        let mut n = 0;
+        for j in 0..3 {
+            let (a, b) = (f[j], f[(j + 1) % 3]);
+            if (a[2] > z) != (b[2] > z) {
+                if n == 2 {
+                    return None;
+                }
+                let t = (z - a[2]) / (b[2] - a[2]);
+                ends[n] = [a[0] + t * (b[0]-a[0]), a[1] + t * (b[1]-a[1])];
+                n += 1;
+            }
+        }
+        (n == 2).then_some((ends[0], ends[1]))
+    }
+
+    /// Whether the plan segments p→q and u→v meet.
+    fn meets(p: [f64; 2], q: [f64; 2], u: [f64; 2], v: [f64; 2]) -> bool {
+        let cross = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| (b[0]-a[0]) * (c[1]-a[1]) - (b[1]-a[1]) * (c[0]-a[0]);
+        let (d1, d2) = (cross(p, q, u), cross(p, q, v));
+        let (d3, d4) = (cross(u, v, p), cross(u, v, q));
+        d1 * d2 <= 0.0 && d3 * d4 <= 0.0 && (d1 != 0.0 || d2 != 0.0)
+    }
+
     /// Whether the plan segment p→q crosses a steep source facet at height z.
     fn crosses(&self, p: [f64; 2], q: [f64; 2], z: f64) -> bool {
-        let mut cells = HashSet::new();
-        for t in [0.0, 0.5, 1.0] {
-            let c = [p[0] + (q[0]-p[0]) * t, p[1] + (q[1]-p[1]) * t];
-            cells.insert(((c[0] / PROBE_CELL).floor() as i64, (c[1] / PROBE_CELL).floor() as i64));
-        }
-        let cross = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| (b[0]-a[0]) * (c[1]-a[1]) - (b[1]-a[1]) * (c[0]-a[0]);
-        cells.into_iter().filter_map(|k| self.bins.get(&k)).flatten().any(|&i| {
-            let f = self.faces[i as usize];
-            let mut ends = Vec::with_capacity(2);
-            for j in 0..3 {
-                let (a, b) = (f[j], f[(j + 1) % 3]);
-                if (a[2] > z) != (b[2] > z) {
-                    let t = (z - a[2]) / (b[2] - a[2]);
-                    ends.push([a[0] + t * (b[0]-a[0]), a[1] + t * (b[1]-a[1])]);
-                }
-            }
-            let &[u, v] = ends.as_slice() else { return false };
-            let (d1, d2) = (cross(p, q, u), cross(p, q, v));
-            let (d3, d4) = (cross(u, v, p), cross(u, v, q));
-            d1 * d2 <= 0.0 && d3 * d4 <= 0.0 && (d1 != 0.0 || d2 != 0.0)
-        })
+        let mut cells = Self::cells(p, q).to_vec();
+        cells.sort_unstable();
+        cells.dedup();
+        cells.into_iter().filter_map(|k| self.bins.get(&k)).flatten()
+            .any(|&i| self.section(i, z).is_some_and(|(u, v)| Self::meets(p, q, u, v)))
     }
 }
 
@@ -249,17 +268,39 @@ pub(super) fn detail_tier() -> u8 {
 /// Distance along the inward normal from a roof-edge piece to the outermost
 /// source wall standing at height z, within `reach`.
 fn inset_at(walls: &Walls, m: Point, inward: [f64; 2], z: f64, reach: f64) -> Option<f64> {
+    // The same 10 cm steps as asking `walls.crosses` at each one, but every
+    // facet near the ray is cut at z once instead of once per step.
     let step = 0.1;
+    let mut steps = Vec::new();
     let mut d = -0.3;
     while d <= reach {
         let a = [m[0] + inward[0] * d, m[1] + inward[1] * d];
         let b = [m[0] + inward[0] * (d + step), m[1] + inward[1] * (d + step)];
-        if walls.crosses(a, b, z) {
-            return Some(d.max(0.0));
-        }
+        steps.push((d, a, b, Walls::cells(a, b)));
         d += step;
     }
-    None
+    let mut union: Vec<(i64, i64)> = steps.iter().flat_map(|s| s.3).collect();
+    union.sort_unstable();
+    union.dedup();
+    if union.len() > 64 {
+        return steps.iter().find(|s| walls.crosses(s.1, s.2, z)).map(|s| s.0.max(0.0));
+    }
+    let bit = |k: (i64, i64)| 1u64 << union.binary_search(&k).unwrap_or(0);
+    let mut masks: HashMap<u32, u64> = HashMap::new();
+    for &k in &union {
+        for &i in walls.bins.get(&k).into_iter().flatten() {
+            *masks.entry(i).or_default() |= bit(k);
+        }
+    }
+    let cut: Vec<(u64, [f64; 2], [f64; 2])> = masks.into_iter()
+        .filter_map(|(i, mask)| walls.section(i, z).map(|(u, v)| (mask, u, v))).collect();
+    if cut.is_empty() {
+        return None;
+    }
+    steps.iter().find(|(_, a, b, cells)| {
+        let here = cells.iter().fold(0, |m, &k| m | bit(k));
+        cut.iter().any(|&(mask, u, v)| mask & here != 0 && Walls::meets(*a, *b, u, v))
+    }).map(|s| s.0.max(0.0))
 }
 
 /// A horizontal band (soffit under an overhang, top of a beam) from edge
