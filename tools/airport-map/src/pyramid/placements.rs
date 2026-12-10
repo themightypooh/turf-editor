@@ -114,6 +114,8 @@ pub struct Table {
     pub archive_size: u64,
     pub archive_mtime: u64,
     pub placements: Vec<Placement>,
+    #[serde(skip)]
+    pub scenery: Vec<Placement>,
 }
 
 #[derive(Deserialize)]
@@ -130,6 +132,14 @@ struct Fingerprint {
 /// Build the table from the area index. Structures need `min_reach` metres
 /// of bounding radius to be kept.
 pub fn build(cache: &Path, min_reach: f64) -> Result<Table> {
+    build_table(cache, min_reach, false)
+}
+
+pub(super) fn build_island(cache: &Path) -> Result<Table> {
+    build_table(cache, 8.0, true)
+}
+
+fn build_table(cache: &Path, min_reach: f64, include_scenery: bool) -> Result<Table> {
     let meta: BlocksMeta = serde_json::from_reader(BufReader::new(File::open(cache.join("blocks.json"))?))?;
     let names: HashMap<String, String> = serde_json::from_reader(BufReader::new(File::open(cache.join("names.json"))?))?;
     let reaches: HashMap<String, f64> = serde_json::from_reader(BufReader::new(File::open(cache.join("archetypes.json"))?))?;
@@ -142,6 +152,7 @@ pub fn build(cache: &Path, min_reach: f64) -> Result<Table> {
     let mut stats: BTreeMap<&str, usize> = BTreeMap::new();
     let mut seen = std::collections::HashSet::new();
     let mut placements = Vec::new();
+    let mut scenery = Vec::new();
     for cell in cells {
         for line in BufReader::new(File::open(&cell)?).lines() {
             let line = line?;
@@ -159,6 +170,17 @@ pub fn build(cache: &Path, min_reach: f64) -> Result<Table> {
                 *stats.entry("unnamed").or_default() += 1;
                 continue;
             };
+            let reach = reaches.get(&key).copied().unwrap_or(0.0) * r.scale[0].abs().max(r.scale[1].abs());
+            if include_scenery && (r.scope.is_empty() || r.scope == "instance")
+                && super::scenery3d::variant(name).is_some()
+            {
+                scenery.push(Placement {
+                    pid: 0, kind: Kind::Structure, resource: String::new(), member: name.clone(),
+                    cache_id: r.id, guid: r.guid, map_resource: r.resource, placement_index: r.index,
+                    position: r.position, rotation: r.rotation, scale_xy: r.scale[0], scale_z: r.scale[1], reach,
+                });
+                continue;
+            }
             let kind = if is_terrain_hd(name) {
                 Kind::Terrain
             } else if structure_excluded(name) {
@@ -167,7 +189,6 @@ pub fn build(cache: &Path, min_reach: f64) -> Result<Table> {
             } else {
                 Kind::Structure
             };
-            let reach = reaches.get(&key).copied().unwrap_or(0.0) * r.scale[0].abs().max(r.scale[1].abs());
             if kind == Kind::Structure && (reach < min_reach || (!r.scope.is_empty() && r.scope != "instance")) {
                 *stats.entry("small_or_scoped").or_default() += 1;
                 continue;
@@ -214,6 +235,7 @@ pub fn build(cache: &Path, min_reach: f64) -> Result<Table> {
         archive_size: meta.fingerprint.levels_size,
         archive_mtime: meta.fingerprint.levels_mtime,
         placements,
+        scenery,
     })
 }
 

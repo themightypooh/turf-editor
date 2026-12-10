@@ -101,7 +101,8 @@ pub fn ingest_island(args: &[PathBuf]) -> Result<()> {
 
 use super::build::write_webp;
 use super::grid::TILE_PX;
-use super::preview3d::{building_tile, ground_tile, write_packed};
+use super::preview3d::{GROUND_GUTTER, building_tile, ground_tile, write_packed};
+use super::scenery3d;
 use super::render::{self, LookStore, style};
 use super::water::Quads;
 use super::roads3d::Roads;
@@ -110,7 +111,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::time::Instant;
 
-const WORLD_VERSION: u32 = 9;
+const WORLD_VERSION: u32 = 15;
 const OVERVIEW_STEP: usize = 64;
 
 #[derive(Default)]
@@ -127,9 +128,16 @@ fn owner(p: &Placement) -> Option<(u32, u32)> {
     grid::tiles_touching([x, y, x, y]).next()
 }
 
-pub fn render_island(region: Option<[f64; 4]>) -> Result<()> {
+// The telenovela's duplicate terrain occupies four source 512 m cells
+// south-east of Leonida. Archive placements in those cells are set dressing.
+pub(super) fn television_set(x: f64, y: f64) -> bool {
+    (1024.0..2048.0).contains(&x) && (-7680.0..-6656.0).contains(&y)
+}
+
+pub fn render_island(regions: &[[f64; 4]]) -> Result<()> {
     let start = Instant::now();
-    let table = placements::build(Path::new("library/area-cache"), 8.0)?;
+    let table = placements::build_island(Path::new("library/area-cache"))?;
+    let scenery = scenery3d::load(&table.scenery)?;
     let fallback = fallback()?;
     let roads = Roads::load()?;
     let water = Quads::load(Path::new("source/map-inputs/leonida-map/world-data/water_quads/water_quads.json"))?;
@@ -139,8 +147,12 @@ pub fn render_island(region: Option<[f64; 4]>) -> Result<()> {
     let cache_dir = Path::new("build/map/cache");
     let mut tiles: BTreeMap<_, Tile<'_>> =
         detailed_tiles(&fallback, &table).into_iter().map(|xy| (xy, Tile::default())).collect();
-    if let Some(region) = region {
-        let selected: HashSet<_> = grid::tiles_touching(region).collect();
+    tiles.retain(|&(x, y), _| {
+        let [w,s,e,n] = grid::bounds(ZMAX, x, y);
+        !television_set((w + e) * 0.5, (s + n) * 0.5)
+    });
+    if !regions.is_empty() {
+        let selected: HashSet<_> = regions.iter().flat_map(|&bounds| grid::tiles_touching(bounds)).collect();
         tiles.retain(|xy, _| selected.contains(xy));
     }
     if tiles.is_empty() {
@@ -149,6 +161,9 @@ pub fn render_island(region: Option<[f64; 4]>) -> Result<()> {
     let mut available = HashMap::new();
     let mut absent = BTreeSet::new();
     for p in table.placements.iter().filter(|p| !roof_detail(p) && !surface_clutter(p)) {
+        if television_set(p.position[0], p.position[1]) || p.member.starts_with("prefab_am_pylon_") {
+            continue;
+        }
         let reaches = visible_tiles(p).any(|xy| tiles.contains_key(&xy));
         if !reaches {
             continue;
@@ -176,6 +191,13 @@ pub fn render_island(region: Option<[f64; 4]>) -> Result<()> {
         table.archive_size, table.archive_mtime,
         super::hash_bytes(absent.iter().copied().collect::<Vec<_>>().join("\n").as_bytes()));
     let mut done = read_checkpoint(checkpoint, out, &signature)?;
+    // v15 changes road and parking paint only. A matching v14 row supplies
+    // the exact same building, height and scenery files after the repaint.
+    let reusable_geometry = if WORLD_VERSION == 15 {
+        read_checkpoint(checkpoint, out, &signature.replacen("15/", "14/", 1))?
+    } else {
+        BTreeMap::new()
+    };
     done.retain(|xy, _| tiles.contains_key(xy));
     let mut journal = fs::OpenOptions::new().append(true).create(true).open(checkpoint)?;
     let mut groups = BTreeMap::new();
@@ -185,7 +207,9 @@ pub fn render_island(region: Option<[f64; 4]>) -> Result<()> {
         }
     }
     let groups: Vec<_> = groups.into_values().collect();
-    println!("map3d: {} tiles ({} already built), {} absent resources", tiles.len(), done.len(), absent.len());
+    let reuse_count = tiles.keys().filter(|xy| !done.contains_key(xy) && reusable_geometry.contains_key(xy)).count();
+    println!("map3d: {} tiles ({} already built, {reuse_count} reusing geometry), {} absent resources",
+        tiles.len(), done.len(), absent.len());
     for batch in groups.chunks(8) {
         let looks = LookStore::default();
         let results: Vec<_> = batch.par_iter().map(|tasks| {
@@ -205,13 +229,19 @@ pub fn render_island(region: Option<[f64; 4]>) -> Result<()> {
                 drop(tris);
                 let (rgb, heights) = ground_tile(&raster, &fallback, &quads, b, Some(&roads));
                 drop(raster);
-                let (mesh, roofs, walls, skipped) =
-                    building_tile(job.blocks.iter().copied(), cache_dir, b, BOUNDS, false)?;
                 let name = format!("{x}_{y}");
                 let texture = format!("{name}.webp");
+                write_webp(&out.join(&texture), &rgb, TILE_PX + 2 * GROUND_GUTTER, 90.0)?;
+                if let Some(row) = reusable_geometry.get(&xy) {
+                    return Ok((xy, row.clone()));
+                }
+                let (mesh, roofs, walls, skipped) =
+                    building_tile(job.blocks.iter().copied(), cache_dir, b, BOUNDS, false, Some((&fallback, &quads)))?;
                 let height_file = format!("{name}.height");
                 let mesh_file = format!("{name}.mesh");
-                write_webp(&out.join(&texture), &rgb, TILE_PX, 90.0)?;
+                let scenery_file = format!("{name}.scenery");
+                let instances = scenery.get(&xy).map(Vec::as_slice).unwrap_or_default();
+                let scenery_count = scenery3d::write(&out.join(&scenery_file), instances, b, &heights)?;
                 write_packed(&out.join(&height_file), &heights)?;
                 if !mesh.is_empty() {
                     write_packed(&out.join(&mesh_file), &mesh)?;
@@ -220,6 +250,8 @@ pub fn render_island(region: Option<[f64; 4]>) -> Result<()> {
                     "xy": [x, y], "bounds": b, "ground": texture, "height": height_file,
                     "blocks": if mesh.is_empty() { "" } else { &mesh_file },
                     "roof_triangles": roofs, "wall_triangles": walls,
+                    "scenery": if scenery_count == 0 { "" } else { &scenery_file },
+                    "scenery_count": scenery_count,
                     "skipped_without_surfaces": skipped,
                     "missing_ground_members": &stats.missing_members,
                 });
@@ -245,7 +277,8 @@ pub fn render_island(region: Option<[f64; 4]>) -> Result<()> {
         .filter_map(serde_json::Value::as_str).collect();
     let manifest = serde_json::json!({
         "version": 2, "bounds": BOUNDS, "tiles": rows, "overview": overview,
-        "height_side": 129, "height_step": 2, "tile_metres": grid::tile_metres(ZMAX),
+        "height_side": 129, "height_step": 2, "ground_gutter": GROUND_GUTTER,
+        "world_version": WORLD_VERSION, "tile_metres": grid::tile_metres(ZMAX),
         "cols": grid::cols(ZMAX), "rows": grid::rows(ZMAX),
         "heading_deg": grid::HEADING_DEG, "pitch_scale": grid::PITCH_SCALE,
         "sun": render::SUN, "ocean_rgb": style::WATER_DEEP,
@@ -260,7 +293,8 @@ pub fn render_island(region: Option<[f64; 4]>) -> Result<()> {
     let bytes = fs::read_dir(out)?.try_fold(0, |sum, file| Ok::<_, std::io::Error>(sum + file?.metadata()?.len()))?;
     println!("MAP-3D ISLAND: {} tiles, {} roof and {} wall triangles on disk, {bytes} bytes, {:.2}s",
         tiles.len(), count("roof_triangles"), count("wall_triangles"), start.elapsed().as_secs_f64());
-    println!("MAP-3D COVERAGE: {} absent resources, {} unresolved ground members", absent.len(), missing_ground.len());
+    println!("MAP-3D COVERAGE: {} absent resources, {} unresolved ground members, {} scenery instances",
+        absent.len(), missing_ground.len(), count("scenery_count"));
     Ok(())
 }
 
@@ -280,7 +314,7 @@ fn read_checkpoint(path: &Path, out: &Path, key: &str)
             continue;
         }
         let has_file = |field| row[field].as_str().is_some_and(|file| file.is_empty() || out.join(file).is_file());
-        if has_file("ground") && has_file("height") && has_file("blocks") {
+        if has_file("ground") && has_file("height") && has_file("blocks") && has_file("scenery") {
             let xy = (row["xy"][0].as_u64().unwrap_or(0) as u32, row["xy"][1].as_u64().unwrap_or(0) as u32);
             done.insert(xy, row);
         }
@@ -300,7 +334,9 @@ fn write_overview(out: &Path, fallback: &Fallback, roads: &Roads, water: &Quads)
         let surface = water.near([wx, wy, wx, wy]).iter().filter(|q| q.covers(wx, wy))
             .map(|q| q.z).fold(f32::NEG_INFINITY, f32::max);
         let water = i32::from(g) - i32::from(r) > 30 && i32::from(b) + 8 >= i32::from(g);
-        let colour = if z.is_finite() && surface.is_finite() && surface > z + 0.02 {
+        let colour = if television_set(wx,wy) || (a == 0 && (!z.is_finite() || z <= 0.0)) {
+            style::WATER_DEEP
+        } else if z.is_finite() && surface.is_finite() && surface > z + 0.02 {
             let depth = (surface - z).min(60.0);
             render::water_colour(depth, 1.0 - (-depth / 6.0).exp()).map(render::lin_srgb)
         } else if water {
@@ -308,7 +344,7 @@ fn write_overview(out: &Path, fallback: &Fallback, roads: &Roads, water: &Quads)
             render::water_colour(depth, 1.0 - (-depth / 6.0).exp()).map(render::lin_srgb)
         } else if a == 0 {
             style::UNKNOWN
-        } else if roads[i].at_ground(z) && roads[i].road > 48 {
+        } else if roads[i].at_ground(z) && roads[i].road > 48 && !roads[i].parking_access {
             style::ASPHALT
         } else {
             render::style_ground([r, g, b])
@@ -324,7 +360,9 @@ fn write_overview(out: &Path, fallback: &Fallback, roads: &Roads, water: &Quads)
         for x in 0..cols {
             let wx = BOUNDS[0] + (x * OVERVIEW_STEP) as f64;
             let wy = BOUNDS[3] - (y * OVERVIEW_STEP) as f64;
-            let z = fallback.sample(wx, wy).0.unwrap_or(0.0).max(0.0);
+            // The 8 m lattice interpolates across the set's boundary.
+            let offstage = (1016.0..=2056.0).contains(&wx) && (-7688.0..=-6648.0).contains(&wy);
+            let z = if offstage { 0.0 } else { fallback.sample(wx, wy).0.unwrap_or(0.0).max(0.0) };
             heights.extend_from_slice(&z.to_le_bytes());
         }
     }

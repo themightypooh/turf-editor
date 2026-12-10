@@ -8,6 +8,8 @@ pub mod grid;
 pub mod placements;
 pub mod preview3d;
 pub mod render;
+mod scenery3d;
+mod proxy3d;
 mod roads3d;
 pub mod texavg;
 pub mod water;

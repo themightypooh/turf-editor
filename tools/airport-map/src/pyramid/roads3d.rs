@@ -12,9 +12,9 @@ use std::fs::File;
 use std::io::BufReader;
 
 const PATHS: &str = "source/map-inputs/leonida-map/world-data/paths/levels/regions.json";
-const SHOULDER: f32 = 0.55;
+const SHOULDER: f32 = 0.38;
 /// Half width of a painted line; real US lane lines are 0.10-0.15 m wide.
-const LINE_HALF: f32 = 0.12;
+const LINE_HALF: f32 = 0.14;
 /// Broken lane lines: 3 m painted, 6 m gap (the US 10/30 ft pattern, rounded).
 const DASH: f32 = 3.0;
 const DASH_CYCLE: f32 = 9.0;
@@ -37,10 +37,16 @@ struct Node {
     address: [u32; 2],
     p: [Option<f32>; 3],
     kind_name: String,
+    #[serde(default)]
+    road_class_name: String,
     flag_names: Vec<String>,
 }
 
 impl Node {
+    fn parking_access(&self) -> bool {
+        self.road_class_name == "CarPark" || self.flag_names.iter().any(|flag| flag == "NoThroughGps")
+    }
+
     fn vehicle_position(&self) -> Option<[f32; 3]> {
         let excluded = ["WaterNode", "AirportTaxi", "AirportRunway", "InTunnel"];
         if !self.kind_name.starts_with("OnRoad")
@@ -70,6 +76,7 @@ pub struct RoadPixel {
     pub road: u8,
     pub shoulder: u8,
     pub elevation: f32,
+    pub parking_access: bool,
     /// Coverage of white lane-divider paint.
     pub white: u8,
     /// Coverage of yellow centre-line paint.
@@ -93,15 +100,61 @@ struct Mark {
 struct Strip {
     a: [f32; 3],
     b: [f32; 3],
-    radius: f32,
+    radius: [f32; 3],
+    parking_access: bool,
     marks: Vec<Mark>,
     /// Unpainted length at each end where the link meets a junction or ends.
     trim: [f32; 2],
+    dash_origin: f32,
+    dash_direction: f32,
+}
+
+#[derive(Clone, Copy)]
+struct Junction {
+    position: [f32; 3],
+    radius: f32,
 }
 
 pub struct Roads {
     strips: Vec<Strip>,
     by_tile: HashMap<(u32, u32), Vec<usize>>,
+    junctions: HashMap<(u32, u32), Vec<Junction>>,
+}
+
+/// Measure each uninterrupted chain once. Links may face either direction
+/// in the archive, but a dashed line keeps the same phase across their joins.
+fn dash_stations(links: &[(&Link, [f32; 3], [f32; 3])], adjacency: &HashMap<[u32; 2], Vec<usize>>) -> Vec<[f32; 2]> {
+    let mut stations = vec![[0.0, 0.0]; links.len()];
+    let mut walk = |mut i: usize, mut node: [u32; 2]| {
+        let mut distance = 0.0;
+        while stations[i][1] == 0.0 {
+            let (link,a,b) = links[i];
+            let length = (b[0]-a[0]).hypot(b[1]-a[1]);
+            let forward = node == link.from;
+            stations[i] = if forward { [distance, 1.0] } else { [distance + length, -1.0] };
+            distance += length;
+            node = if forward { link.to } else { link.from };
+            let arms = &adjacency[&node];
+            if arms.len() != 2 {
+                break;
+            }
+            i = if arms[0] == i { arms[1] } else { arms[0] };
+        }
+    };
+    // Start at access points, intersections and endpoints. A second pass
+    // supplies a deterministic start for closed loops.
+    for (i, &(link,_,_)) in links.iter().enumerate() {
+        if adjacency[&link.from].len() != 2 {
+            walk(i, link.from);
+        }
+        if adjacency[&link.to].len() != 2 {
+            walk(i, link.to);
+        }
+    }
+    for (i, &(link,_,_)) in links.iter().enumerate() {
+        walk(i, link.from);
+    }
+    stations
 }
 
 /// Lane lines across one carriageway of `lanes` lanes centred on zero.
@@ -115,17 +168,35 @@ fn lane_marks(lanes_from: u8, lanes_to: u8, lane: f32, two_way: bool) -> Vec<Mar
     }).collect()
 }
 
+fn carriageways(link: &Link) -> [(f32, f32); 2] {
+    let lane = link.lane_width.clamp(2.2, 6.0);
+    let (left, right) = (f32::from(link.lanes_from) * lane, f32::from(link.lanes_to) * lane);
+    let median = link.central_reservation_width.clamp(0.0, 12.0);
+    let offset = link.offset_m.clamp(-8.0, 8.0);
+    if median >= 1.2 && left > 0.0 && right > 0.0 {
+        [(left, offset + (median + left) * 0.5), (right, offset - (median + right) * 0.5)]
+    } else {
+        [(left + right, offset), (0.0, 0.0)]
+    }
+}
+
+fn offset_xy(a: [f32; 3], b: [f32; 3], node: [f32; 3], offset: f32) -> [f32; 3] {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let inv = dx.hypot(dy).recip();
+    [node[0] - dy * inv * offset, node[1] + dx * inv * offset, node[2]]
+}
+
 impl Roads {
     pub fn load() -> Result<Self> {
         let file: PathFile = serde_json::from_reader(BufReader::new(File::open(PATHS)?))?;
         let nodes: HashMap<_, _> = file.regions.iter().flat_map(|region| &region.nodes)
-            .filter_map(|node| node.vehicle_position().map(|p| (node.address, p))).collect();
+            .filter_map(|node| node.vehicle_position().map(|p| (node.address, (p, node.parking_access())))).collect();
         let mut seen = HashSet::new();
         let mut links = Vec::new();
-        let mut degree: HashMap<[u32; 2], u32> = HashMap::new();
+        let mut adjacency: HashMap<[u32; 2], Vec<usize>> = HashMap::new();
         for link in file.regions.iter().flat_map(|region| &region.links) {
-            let Some(&a) = nodes.get(&link.from) else { continue };
-            let Some(&b) = nodes.get(&link.to) else { continue };
+            let Some(&(a, _)) = nodes.get(&link.from) else { continue };
+            let Some(&(b, _)) = nodes.get(&link.to) else { continue };
             let key = (link.from.min(link.to), link.from.max(link.to));
             let lanes = u16::from(link.lanes_from) + u16::from(link.lanes_to);
             if lanes == 0 || !seen.insert(key) {
@@ -134,37 +205,77 @@ impl Roads {
             if (b[0] - a[0]).hypot(b[1] - a[1]) < 0.1 {
                 continue;
             }
-            *degree.entry(link.from).or_default() += 1;
-            *degree.entry(link.to).or_default() += 1;
+            adjacency.entry(link.from).or_default().push(links.len());
+            adjacency.entry(link.to).or_default().push(links.len());
             links.push((link, a, b));
+        }
+        let stations = dash_stations(&links, &adjacency);
+        let mut junctions: HashMap<_, Vec<_>> = HashMap::new();
+        for (&node, arms) in &adjacency {
+            if arms.len() < 3 || nodes[&node].1 {
+                continue;
+            }
+            let radius = arms.iter().map(|&i| {
+                let link = links[i].0;
+                (f32::from(link.lanes_from) + f32::from(link.lanes_to)) * link.lane_width * 0.5
+            }).fold(0.0_f32, f32::max).clamp(3.0, 12.0) + 1.2;
+            let p = nodes[&node].0;
+            let m = radius + 2.0;
+            for xy in grid::tiles_touching([p[0]-m,p[1]-m,p[0]+m,p[1]+m].map(f64::from)) {
+                junctions.entry(xy).or_default().push(Junction { position: p, radius });
+            }
         }
         let mut strips = Vec::new();
         let mut marked = 0usize;
-        for (link, a, b) in links {
-            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-            let length = dx.hypot(dy);
+        let mut lot_strips = 0;
+        for (i, (&(link, a, b), [dash_origin, dash_direction])) in links.iter().zip(stations).enumerate() {
             let lane = link.lane_width.clamp(2.2, 6.0);
-            let normal = [-dy / length, dx / length];
             let lanes = u16::from(link.lanes_from) + u16::from(link.lanes_to);
             let half_road = f32::from(lanes) * lane * 0.5;
+            let parking_access = nodes[&link.from].1 && nodes[&link.to].1;
             // Lines stop short of junctions and dead ends, as painted ones do.
-            let trim_for = |node: [u32; 2]| if degree.get(&node) == Some(&2) { 0.0 } else { half_road + 1.5 };
+            let trim_for = |node: [u32; 2]| if adjacency[&node].len() == 2 { 0.0 } else { half_road + 1.5 };
             let trim = [trim_for(link.from), trim_for(link.to)];
-            let mut add = |width: f32, offset: f32, marks: Vec<Mark>| {
-                let shifted = |p: [f32; 3]| [p[0] + normal[0] * offset, p[1] + normal[1] * offset, p[2]];
+            let lanes = carriageways(link);
+            let divided = lanes[1].0 > 0.0;
+            for (side, (width, offset)) in lanes.into_iter().enumerate().filter(|(_, (w,_))| *w > 0.0) {
+                let join = |pos, node| -> ([f32; 3], f32) {
+                    let center = offset_xy(a, b, pos, offset);
+                    let arms = &adjacency[&node];
+                    if arms.len() != 2 {
+                        return (center, width);
+                    }
+                    let other = if arms[0] == i { arms[1] } else { arms[0] };
+                    let (adjacent, c, d) = links[other];
+                    let sides = carriageways(adjacent);
+                    let lot = nodes[&adjacent.from].1 && nodes[&adjacent.to].1;
+                    if (sides[1].0 > 0.0) != divided || lot != parking_access {
+                        return (center, width);
+                    }
+                    // The source can store successive links in opposite
+                    // directions. Match the physical side of the median.
+                    let reverses = (link.from == node) == (adjacent.from == node);
+                    let other_side = if divided && reverses { 1 - side } else { side };
+                    let (other_width, adjust) = sides[other_side];
+                    let point = offset_xy(c, d, pos, adjust);
+                    if (point[0]-center[0]).hypot(point[1]-center[1]) > 4.0 {
+                        return (center, width);
+                    }
+                    ([(point[0]+center[0])*0.5, (point[1]+center[1])*0.5, pos[2]], (width+other_width)*0.5)
+                };
+                let (from, start_width) = join(a, link.from);
+                let (to, end_width) = join(b, link.to);
+                if (to[0]-from[0]).hypot(to[1]-from[1]) < 0.1 {
+                    continue;
+                }
+                let marks = if parking_access { Vec::new() }
+                    else if !divided { lane_marks(link.lanes_from, link.lanes_to, lane, link.lanes_from > 0 && link.lanes_to > 0) }
+                    else if side == 0 { lane_marks(link.lanes_from, 0, lane, false) }
+                    else { lane_marks(0, link.lanes_to, lane, false) };
                 marked += usize::from(!marks.is_empty());
-                strips.push(Strip { a: shifted(a), b: shifted(b), radius: width * 0.5, marks, trim });
-            };
-            let median = link.central_reservation_width.clamp(0.0, 12.0);
-            let offset = link.offset_m.clamp(-8.0, 8.0);
-            if median >= 1.2 && link.lanes_from > 0 && link.lanes_to > 0 {
-                let left = f32::from(link.lanes_from) * lane;
-                let right = f32::from(link.lanes_to) * lane;
-                add(left, offset + (median + left) * 0.5, lane_marks(link.lanes_from, 0, lane, false));
-                add(right, offset - (median + right) * 0.5, lane_marks(0, link.lanes_to, lane, false));
-            } else {
-                let two_way = link.lanes_from > 0 && link.lanes_to > 0;
-                add(f32::from(lanes) * lane, offset, lane_marks(link.lanes_from, link.lanes_to, lane, two_way));
+                lot_strips += usize::from(parking_access);
+                strips.push(Strip { a: from, b: to, radius: [start_width*0.5, width*0.5, end_width*0.5],
+                    parking_access, marks, trim, dash_origin, dash_direction });
             }
         }
         let mut by_tile: HashMap<_, Vec<_>> = HashMap::new();
@@ -174,8 +285,8 @@ impl Roads {
                 by_tile.entry(xy).or_default().push(i);
             }
         }
-        println!("map3d roads: {} paved strips from source links, {marked} with lane lines", strips.len());
-        Ok(Self { strips, by_tile })
+        println!("map3d roads: {} strips from source links, {marked} marked and {lot_strips} parking/access", strips.len());
+        Ok(Self { strips, by_tile, junctions })
     }
 
     pub fn tile(&self, west: f64, north: f64, side: usize, step: f64) -> Vec<RoadPixel> {
@@ -188,7 +299,11 @@ impl Roads {
         }
         ids.sort_unstable();
         ids.dedup();
-        self.raster(west, north, side, side, step, ids.into_iter().map(|i| &self.strips[i]))
+        let mut pixels = self.raster(west, north, side, side, step, ids.into_iter().map(|i| &self.strips[i]));
+        for junction in grid::tiles_touching(bounds).flat_map(|xy| self.junctions.get(&xy).into_iter().flatten()) {
+            junction.clear_markings(west as f32, north as f32, step as f32, side, &mut pixels);
+        }
+        pixels
     }
 
     pub fn overview(&self, west: f64, north: f64, width: usize, height: usize, step: f64) -> Vec<RoadPixel> {
@@ -214,7 +329,7 @@ impl Roads {
             let (dx, dy) = (bx - ax, by - ay);
             let inv_len = (dx * dx + dy * dy).recip();
             let length = (dx * dx + dy * dy).sqrt();
-            let outer = strip.radius + SHOULDER + filter;
+            let outer = strip.radius.into_iter().fold(0.0_f32, f32::max) + SHOULDER + filter;
             let outer_squared = outer * outer;
             for y in y0..y1 {
                 let py = north - (y as f32 + 0.5) * step - ay;
@@ -229,16 +344,29 @@ impl Roads {
                     }
                     let distance = distance_squared.sqrt();
                     let coverage = |r: f32, d: f32| (((r + filter - d) / step).clamp(0.0, 1.0) * 255.0).round() as u8;
-                    let road = coverage(strip.radius, distance);
-                    let shoulder = coverage(strip.radius + SHOULDER, distance);
+                    let taper = (length * 0.5).min(6.0);
+                    let start = (1.0 - t * length / taper).max(0.0);
+                    let end = (1.0 - (1.0 - t) * length / taper).max(0.0);
+                    let [a, center, b] = strip.radius;
+                    let radius = center + (a-center) * start + (b-center) * end;
+                    let road = coverage(radius, distance);
+                    let shoulder = coverage(radius + SHOULDER, distance);
                     let h = az + (bz - az) * t;
                     let p = &mut pixels[y as usize * width + x as usize];
-                    if (road, shoulder) > (p.road, p.shoulder)
-                        || (road, shoulder) == (p.road, p.shoulder) && h > p.elevation
-                    {
+                    let grade = (h - p.elevation).abs() <= 1.6;
+                    let prefer_public = grade && p.parking_access && !strip.parking_access && road > 128;
+                    let prefer_coverage = (road, shoulder) > (p.road, p.shoulder)
+                        || (road, shoulder) == (p.road, p.shoulder) && h > p.elevation;
+                    let keep_public = grade && !p.parking_access && strip.parking_access && p.road > 128;
+                    if prefer_public || (prefer_coverage && !keep_public) {
+                        if (h - p.elevation).abs() > 1.0 {
+                            p.white = 0;
+                            p.yellow = 0;
+                        }
                         p.road = road;
                         p.shoulder = shoulder;
                         p.elevation = h;
+                        p.parking_access = strip.parking_access;
                     }
                     // Lane paint, only on this strip's straight body and only
                     // where it shares the surface that owns the pixel.
@@ -251,10 +379,14 @@ impl Roads {
                     }
                     let lateral = (dx * py - dy * px) / length;
                     for mark in &strip.marks {
-                        if mark.dashed && s.rem_euclid(DASH_CYCLE) >= DASH {
-                            continue;
-                        }
-                        let paint = coverage(LINE_HALF, (lateral - mark.offset).abs());
+                        let cross = coverage(LINE_HALF, (lateral - mark.offset).abs());
+                        let paint = if mark.dashed {
+                            let phase = (strip.dash_origin + strip.dash_direction * s - DASH * 0.5 + DASH_CYCLE * 0.5)
+                                .rem_euclid(DASH_CYCLE) - DASH_CYCLE * 0.5;
+                            cross.min(coverage(DASH * 0.5, phase.abs()))
+                        } else {
+                            cross
+                        };
                         if mark.yellow {
                             p.yellow = p.yellow.max(paint);
                         } else {
@@ -268,9 +400,31 @@ impl Roads {
     }
 }
 
+impl Junction {
+    fn clear_markings(self, west: f32, north: f32, step: f32, side: usize, pixels: &mut [RoadPixel]) {
+        let [x, y, z] = self.position;
+        let cx = (x - west) / step - 0.5;
+        let cy = (north - y) / step - 0.5;
+        let r = self.radius / step;
+        let span = |c: f32| (c - r).floor().max(0.0) as usize..((c + r).ceil() as usize).min(side);
+        for py in span(cy) {
+            for px in span(cx) {
+                let p = &mut pixels[py * side + px];
+                if p.white == 0 && p.yellow == 0 || (p.elevation - z).abs() > 1.6 {
+                    continue;
+                }
+                if (px as f32 - cx).hypot(py as f32 - cy) < r {
+                    p.white = 0;
+                    p.yellow = 0;
+                }
+            }
+        }
+    }
+}
+
 impl Strip {
     fn bounds(&self, border: f32) -> [f32; 4] {
-        let r = self.radius + SHOULDER + border;
+        let r = self.radius.into_iter().fold(0.0_f32, f32::max) + SHOULDER + border;
         [
             self.a[0].min(self.b[0]) - r,
             self.a[1].min(self.b[1]) - r,
@@ -282,7 +436,24 @@ impl Strip {
 
 #[cfg(test)]
 mod tests {
-    use super::lane_marks;
+    use super::{dash_stations, lane_marks, Link};
+    use std::collections::HashMap;
+
+    #[test]
+    fn paint_stations_continue_over_reversed_links() {
+        let link = |from, to| Link {
+            from, to, lane_width: 3.5, central_reservation_width: 0.0,
+            offset_m: 0.0, lanes_from: 2, lanes_to: 1,
+        };
+        let a = [0,0];
+        let b = [0,1];
+        let c = [0,2];
+        let ab = link(a,b);
+        let cb = link(c,b);
+        let links = [(&ab,[0.0,0.0,0.0],[11.0,0.0,0.0]), (&cb,[18.0,0.0,0.0],[11.0,0.0,0.0])];
+        let adjacency = HashMap::from([(a,vec![0]),(b,vec![0,1]),(c,vec![1])]);
+        assert_eq!(dash_stations(&links, &adjacency), [[0.0,1.0],[18.0,-1.0]]);
+    }
 
     #[test]
     fn two_way_centre_line_sits_between_directions() {

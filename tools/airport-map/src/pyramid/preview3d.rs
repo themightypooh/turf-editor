@@ -15,15 +15,17 @@ use std::time::Instant;
 
 const AIRPORT: [f64; 4] = [-2752.0, -640.0, -2368.0, -320.0];
 const HEIGHT_STEP: usize = 2;
+pub(super) const GROUND_GUTTER: usize = 4;
 const HEIGHT_SIDE: usize = TILE_PX / (HEIGHT_STEP * 2) + 1;
 const MIN_ROOF_AREA: f64 = 10.0;
 /// Procedural street detail drawn from the source lane graph: a light curb
 /// edge, white lane dividers and a yellow centre line in muted paint tones.
-const CURB: [u8; 3] = [182, 189, 187];
+const CURB: [u8; 3] = [168, 176, 172];
+const STREET: [u8; 3] = [107, 115, 120];
 const PAINT_WHITE: [u8; 3] = [222, 226, 222];
 const PAINT_YELLOW: [u8; 3] = [216, 190, 108];
-type Point = [f64; 3];
-type Face = [Point; 3];
+pub(super) type Point = [f64; 3];
+pub(super) type Face = [Point; 3];
 type VertexKey = [i64; 3];
 type Edge = (VertexKey, VertexKey);
 
@@ -46,9 +48,10 @@ pub fn build(args: &[PathBuf]) -> Result<()> {
         && flag.as_os_str() == "--island"
     {
         return match world_args {
-            [] => super::world3d::render_island(None),
-            [flag, coordinates] if flag.as_os_str() == "--region" => {
-                super::world3d::render_island(Some(parse_region(coordinates)?))
+            [] => super::world3d::render_island(&[]),
+            regions if regions.len() % 2 == 0 && regions.chunks_exact(2).all(|r| r[0].as_os_str() == "--region") => {
+                let bounds = regions.chunks_exact(2).map(|r| parse_region(&r[1])).collect::<Result<Vec<_>>>()?;
+                super::world3d::render_island(&bounds)
             }
             [flag, rest @ ..] if flag.as_os_str() == "--ingest-only" => super::world3d::ingest_island(rest),
             _ => Err(invalid("Usage: --map-3d --island [--region west,south,east,north]").into()),
@@ -109,7 +112,7 @@ pub fn build(args: &[PathBuf]) -> Result<()> {
         let raster = render::rasterize(&bins[0], &materials, b[0], b[3]);
         let quads = water.near([b[0] - m, b[1] - m, b[2] + m, b[3] + m]);
         let (rgb, heights) = ground_tile(&raster, &fallback, &quads, b, None);
-        let (vertices, roofs, walls, skipped) = building_tile(buildings.iter().copied().filter(here), cache_dir, b, bounds, true)?;
+        let (vertices, roofs, walls, skipped) = building_tile(buildings.iter().copied().filter(here), cache_dir, b, bounds, true, None)?;
         let name = format!("{x}_{y}");
         let texture = format!("{name}.webp");
         let height_file = format!("{name}.height");
@@ -159,8 +162,9 @@ pub(super) fn ground_tile(
 ) -> (Vec<u8>, Vec<u8>) {
     let mut colours = vec![[0.0; 3]; OUT_W * OUT_W];
     let mut wet = vec![false; OUT_W * OUT_W];
-    let road_colour = style::ASPHALT.map(render::srgb_lin);
+    let road_colour = STREET.map(render::srgb_lin);
     let shoulder_colour = CURB.map(render::srgb_lin);
+    let lot_colour = [141, 150, 150].map(render::srgb_lin);
     let white_colour = PAINT_WHITE.map(render::srgb_lin);
     let yellow_colour = PAINT_YELLOW.map(render::srgb_lin);
     let road_pixels = roads.map(|roads| roads.tile(
@@ -201,14 +205,19 @@ pub(super) fn ground_tile(
                 // Strong source paint stays visible on the simplified asphalt.
                 let [r, g, b] = colours[i];
                 if 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.49 {
-                    let asphalt = f32::from(road.road) / 255.0;
-                    let shoulder = f32::from(road.shoulder - road.road) / 255.0;
+                    let (coat, contrast) = if road.parking_access { (lot_colour, 0.47) } else { (road_colour, 1.0) };
+                    let asphalt = f32::from(road.road) / 255.0 * contrast;
+                    let shoulder = f32::from(road.shoulder - road.road) / 255.0 * 0.63 * contrast;
+                    // A quiet aggregate finish in world coordinates keeps
+                    // wide pavements readable without seams or texture assets.
+                    let grain = ((world_x * 1.19 + world_y * 0.69).sin()
+                        * (world_y * 1.05 - world_x * 0.48).cos()) as f32 * 0.019 + 1.0;
                     for c in 0..3 {
                         colours[i][c] = colours[i][c] * (1.0 - asphalt - shoulder)
-                            + road_colour[c] * asphalt + shoulder_colour[c] * shoulder;
+                            + coat[c] * asphalt * grain + shoulder_colour[c] * shoulder;
                     }
-                    let white = f32::from(road.white) / 255.0 * 0.85;
-                    let yellow = f32::from(road.yellow) / 255.0 * 0.85;
+                    let white = f32::from(road.white) / 255.0 * 0.99;
+                    let yellow = f32::from(road.yellow) / 255.0 * 0.95;
                     for c in 0..3 {
                         colours[i][c] = colours[i][c] * (1.0 - white) + white_colour[c] * white;
                         colours[i][c] = colours[i][c] * (1.0 - yellow) + yellow_colour[c] * yellow;
@@ -217,14 +226,20 @@ pub(super) fn ground_tile(
             }
         }
     }
+    let island = roads.is_some();
+    let gutter = if island { GROUND_GUTTER } else { 0 };
+    let sand = style::SAND.map(render::srgb_lin);
     let grass = style::GRASS.map(render::srgb_lin);
     let grassy: Vec<_> = colours.iter().zip(&wet)
         .map(|(&colour, &water)| !water && render::near_grass_colour(colour, grass)).collect();
-    let mut rgb = Vec::with_capacity(TILE_PX * TILE_PX * 3);
-    for y in MARGIN_PX..MARGIN_PX + TILE_PX {
-        for x in MARGIN_PX..MARGIN_PX + TILE_PX {
+    let size = TILE_PX + 2 * gutter;
+    let mut rgb = Vec::with_capacity(size * size * 3);
+    for y in MARGIN_PX - gutter..MARGIN_PX + TILE_PX + gutter {
+        for x in MARGIN_PX - gutter..MARGIN_PX + TILE_PX + gutter {
             let i = y * OUT_W + x;
-            if grassy[i] && render::grass_edge_neighbours(x, y, OUT_W).into_iter().any(|j| !grassy[j] && !wet[j]) {
+            let z = raster.z[(y * SS) * RAS_W + x * SS];
+            if grassy[i] && (!island || z < 34.0)
+                && render::grass_edge_neighbours(x, y, OUT_W).into_iter().any(|j| !grassy[j] && !wet[j]) {
                 rgb.extend_from_slice(&style::GRASS_EDGE);
             } else {
                 let mut colour = colours[i];
@@ -243,6 +258,16 @@ pub(super) fn ground_tile(
                         }
                     }
                     colour = colour.map(|c| c / count);
+                    if island {
+                        let wx = b[0] - MARGIN_M + (x as f64 + 0.5) * grid::MAX_MPP;
+                        let wy = b[3] + MARGIN_M - (y as f64 + 0.5) * grid::MAX_MPP;
+                        if colour.iter().zip(sand).map(|(a, b)| (a - b).abs()).sum::<f32>() < 0.075 {
+                            let grain = ((wx * 0.13 + wy * 0.04).sin() * (wy * 0.16 - wx * 0.07).cos()) as f32;
+                            let waterline = water_at(quads, wx, wy);
+                            let damp = if waterline.is_finite() { (1.0 - (z - waterline) / 1.15).clamp(0.0, 1.0) } else { 0.0 };
+                            colour = colour.map(|c| c * (1.018 + 0.041 * grain - 0.13 * damp));
+                        }
+                    }
                 }
                 rgb.extend_from_slice(&colour.map(render::lin_srgb));
             }
@@ -321,7 +346,7 @@ fn keep_roofs(faces: &[(Face, f64, Point)]) -> Vec<bool> {
 }
 
 pub(super) fn building_tile<'a>(
-    placements: impl Iterator<Item = &'a Placement>, cache_dir: &Path, bounds: [f64; 4], clip: [f64; 4], strict: bool,
+    placements: impl Iterator<Item = &'a Placement>, cache_dir: &Path, bounds: [f64; 4], clip: [f64; 4], strict: bool, terrain: Option<(&Fallback, &[&WaterQuad])>,
 ) -> Result<(Vec<u8>, usize, usize, Vec<String>)> {
     let mut vertices = Vec::new();
     let (mut roofs, mut walls) = (0, 0);
@@ -378,8 +403,16 @@ pub(super) fn building_tile<'a>(
                 faces.push((face, n[2] * 0.5, n.map(|v| v / length)));
             }
         }
+        let keep = keep_roofs(&faces);
+        if let Some((fallback, water)) = terrain {
+            let retained = faces.iter().zip(keep).filter_map(|(&(face, _, _), keep)| keep.then_some(face));
+            let [r, w] = super::proxy3d::build(retained, base, p.position, fallback, water, &mut vertices, bounds, clip);
+            roofs += r;
+            walls += w;
+            continue;
+        }
         let mut boundary = HashMap::new();
-        for ((face, _, _), keep) in faces.iter().zip(keep_roofs(&faces)) {
+        for ((face, _, _), keep) in faces.iter().zip(keep) {
             if !keep {
                 continue;
             }
@@ -410,7 +443,7 @@ pub(super) fn building_tile<'a>(
 
 type ColouredVertex = (Point, [u8; 3]);
 
-fn append_face(bytes: &mut Vec<u8>, face: Face, colour: [[u8; 3]; 3], b: [f64; 4], clip: [f64; 4]) -> usize {
+pub(super) fn append_face(bytes: &mut Vec<u8>, face: Face, colour: [[u8; 3]; 3], b: [f64; 4], clip: [f64; 4]) -> usize {
     let [west, south, east, north] = clip;
     if face.iter().all(|p| p[0] >= west && p[0] <= east && p[1] >= south && p[1] <= north) {
         write_face(bytes, [(face[0], colour[0]), (face[1], colour[1]), (face[2], colour[2])], b);
