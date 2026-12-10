@@ -67,3 +67,48 @@ Genuinely missing accents: distinct glass, pools/fountains. Everything else in t
   island detail everywhere is not a linear scale-up of that (region roots
   10/266 with detail). Do not start without Po go + a timed extrapolation
   from a larger test region. 3 h cap unverified.
+
+## Final bake spec (Po grill, 2026-12-10 evening) — ONE final bake, binding
+Po wants one final good bake. Everything baked must be right before it runs.
+Baked fixes (all in):
+1. Ground 8 px/m at street level, but NOT VRAM-needy: GPU-compressed ground textures (BC1/BC7 via Godot VRAM compression or baked compressed), so it costs <= today's RGBA8 4 px/m. Test-bake + measure VRAM first.
+2. Road under overpasses (P6): 2-layer RoadPixel, ground picks at-ground layer.
+3. Bridge/ramp road surfaces (#3): stop cutting upward deck faces at lane level.
+4. Missing tower glass (#7): extraction fix (cache.rs BLEND -> Shade::Skip), re-pull glass members BEFORE bake.
+5. Pools and fountains (#18) as water in the ground.
+6. Outskirts: Po says nearly everything outside the city is broken/in pieces. Confirmed in check shots (Seashell/Kalaga/Key Lento): outside the 2 region bakes only coarse L0 exists. Full bake gives every area full levels. PROVE on a test patch at an outskirts spot (Seashell + Po's screenshot area) before the full run.
+Far levels: keep as now (small buildings appear on zoom). No bake change.
+Runtime only, no bake: smoother building swap transition; closer max zoom-out (overview island is ~15% of frame now).
+Colour: clay grey + glass variant are runtime; pick any time.
+Bake cap 3 h; time the test patch and extrapolate first.
+7. VEGETATION + scenery props (Po caught 2026-12-10): the step-1 quadtree stream (`app/map3d_quadtree.gd`) never draws `.scenery` — only old `map3d_stream.gd` did (Scenery/Foliage, lines ~34-643). Trees (real-plant proxies, `map3d_foliage.gd`, 3 LODs, road-trimmed) and procedural props (bench, streetlight, ...) are MISSING from the current map. Region bake writes 155 `.scenery` files but `exe\map3d\island` has no `foliage.bin` (only repo `map3d\island\foliage.bin`, 4.8 MB, built by `tools/map3d-foliage.gd`). Fix: wire scenery per quadtree node into the new stream (fade with node), ensure the full bake writes `.scenery` for every detail node and `foliage.bin` lands beside the data. Prove with downtown park + Seashell before/after shots. Rules: [[feedback-map-vegetation]] — stylized proxies from real plants, not procedural, never ship extracted models.
+Po answers on audit (session map-content-audit, report in AIScratch\turf-editor\audit-20261210):
+- Fix 7 is the biggest filler (89,695 trees + 107,830 props already in .scenery; foliage.bin exists in repo map3d\island, 21 shapes; just unwired + not shipped beside exe data).
+- 8. Add potted plants (veg_pot_*, 16,363) AND beach debris (dead royal palms 1,280, driftwood 1,145) AND "more": any other readable vegetation families >= 0.75 m reach (bushes, hedges, tall grass) as stylized stand-ins in the same style, close zoom only. Fountains (as water) + hydrants too.
+- Ground: 8 px/m L2, BC7 pre-compressed AT BAKE (exe can't compress at load: Image.compress err 2), zstd container on disk (~8-13 GB island OK). L1/roots also BC7. Road markings as runtime vector lines. Runway lights painted in ground.
+- Parked cars/aircraft: Po picked "something else", unanswered — ask him before adding; default none.
+
+## Po grill #2 (2026-12-10 night) — look + assets, binding
+- Base style stays airport-preview clean (flat clean ground, faithful, no photo textures/clutter).
+- BUILDINGS up close: FULL real geometry, the detail level of Po's approved pic (83,359-tri building: railings, open rooftop frame, balconies, ledges, window panels). Colour: NOT one flat grey any more -> shades for depth; render colour variants for Po to pick (incl. two-tone slate walls / light roofs like the pic, grey-shade schemes).
+- GROUND: render variants (flat palette vs shaded grass/pavement). Road markings crisp at every zoom (runtime vector lines). Sharp ground BC7 pre-compressed at bake, ~8-13 GB OK.
+- TREES/PLANTS: greens (shaded). Existing stylized real-plant proxies + pots + beach debris + bushes/hedges/tall grass >=0.75 m.
+- PROPS: muted real colours (containers, parasols, etc.).
+- CARS/PLANES: static stylized parked cars in lots + planes at gates, always there (no moving traffic).
+- GLASS: old 3 variants rejected (were shown with glass missing). New options from scratch on real glass after fix 4.
+- WATER: render options; wants subtle waves on beaches.
+- LIGHT: bright midday default.
+- OUTSKIRTS: same detail as city, whole island.
+- ZOOM OUT: island + some sea margin.
+- TRANSITIONS: invisible (slow smooth fade; detail may arrive a bit later).
+- COST: Po refuses heavy cost. Research cheap ways to keep full-detail look in 3D: e.g. octahedral impostors / baked atlases for mid-far, HLOD merged meshes + baked normal/AO maps, meshlet/virtual geometry, aggressive simplify+detail textures. Pick what looks like the approved pic up close at low disk/VRAM; prove with numbers before the bake.
+- ORDER: research cost -> render variant sheets (building colour, ground, glass on real glass, water+waves) -> Po picks -> spec fixes 1-7 + these -> test patch -> Po go -> one full bake.
+
+## Po grill #3 (2026-12-10 late) — bake contents, binding
+- Selecting buildings: NOT in scope (drop).
+- Simplify as LITTLE as possible; NOTHING may sacrifice mesh accuracy (rules out lossy formats; any compact format must be proven lossless at visible scale).
+- Far levels: KEEP every building (simplified) in the coarse levels (overrides "Far levels: keep as now" above).
+- Parked cars/planes + props in muted real colours: IN.
+- New shape bugs from Po, must be fixed before the full bake: (a) buildings floating in the air in the city; (b) thin scaffold/crane/tower poles come out too thin or vanish (grid weld + min face area drop thin members, same mechanism that made glass jagged).
+- Glass: exact on detail rungs (payload.rs, BAKER_VERSION payload-3). On tile 2_39_43, glass went 104k -> 473k tris, but the per-tile budget then pushed that tile's weld from 0.56 to 0.84 (opaque 943k -> 515k). That breaks "no accuracy loss". Next: fix the budget or the simplifier so buildings keep their detail with the exact glass.
+- Absent resources (2,224, 263k placements island-wide): 1,826 + ~380 are props (litter, barriers, traffic drums, loungers, crates, AC units, signs, office furniture). Only 19 are not props: 16 `*_hd` ground/terrain tiles (n04_w10_041_hd ... s17_w05_019_hd; suspected link to floating buildings), `nb_01c_geo-coco33`, `ss_rail_metroa_track10`, `tw10_06_fleashed03_bld`, `tw5_07_build_02`. Re-pull them before the bake and find out why they're absent.

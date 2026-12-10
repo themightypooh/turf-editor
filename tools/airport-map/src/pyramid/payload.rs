@@ -19,7 +19,7 @@ use crate::Result;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-pub(super) const BAKER_VERSION: &str = "payload-2";
+pub(super) const BAKER_VERSION: &str = "payload-3";
 pub(super) const HEADER_BYTES: usize = 64;
 
 
@@ -43,6 +43,8 @@ pub(super) const DETAIL_LADDER: [LodSpec; 4] = [
 ];
 pub(super) const DETAIL: LodSpec = DETAIL_LADDER[0];
 pub(super) const PARENT1: LodSpec = LodSpec { weld: 0.56, min_face_area: 1.0, geometric_error_m: 6.0 };
+/// Dedupe grid for glass kept exact on detail rungs (only true duplicates merge).
+const GLASS_WELD: f64 = 0.01;
 pub(super) const PARENT0: LodSpec = LodSpec { weld: 1.12, min_face_area: 4.0, geometric_error_m: 24.0 };
 
 #[derive(Default)]
@@ -140,6 +142,7 @@ fn place(
         let (sum, n) = cells[&key(q)];
         sum.map(|v| v / n)
     };
+    let glass_key = |q: Point| q.map(|v| (v / GLASS_WELD).floor() as i64);
     let mut seen = HashSet::new();
     let mut kept: Vec<Kept> = Vec::new();
     for &(t, layer, _) in &member.tris {
@@ -147,7 +150,10 @@ fn place(
             out.decal_triangles += 1;
             continue;
         }
-        let keys = t.map(|i| key(points[i as usize]));
+        // Glass keeps its exact shape on detail rungs: welding thin window
+        // strips on curved facades deleted most of them (jagged, dotted glass).
+        let exact = layer == LAYER_GLASS && spec.min_face_area < PARENT1.min_face_area;
+        let keys = t.map(|i| if exact { glass_key(points[i as usize]) } else { key(points[i as usize]) });
         if keys[0] == keys[1] || keys[1] == keys[2] || keys[0] == keys[2] {
             continue;
         }
@@ -157,10 +163,10 @@ fn place(
         if !seen.insert(oriented_key(keys)) {
             continue;
         }
-        let face = t.map(|i| welded(points[i as usize]));
+        let face = t.map(|i| if exact { points[i as usize] } else { welded(points[i as usize]) });
         let n = normal(&face);
         let length = n[0].hypot(n[1]).hypot(n[2]);
-        if length < 1e-6 || length * 0.5 < spec.min_face_area {
+        if length < 1e-6 || (!exact && length * 0.5 < spec.min_face_area) {
             continue;
         }
         let centre: Point = std::array::from_fn(|i| (face[0][i] + face[1][i] + face[2][i]) / 3.0);
