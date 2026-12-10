@@ -20,6 +20,12 @@ const PREFETCH := 0.4
 const FADE_S := 0.5
 const MAX_JOBS := 6
 const UPLOAD_BUDGET_USEC := 6000
+## Behind the loading cover the main thread can spend most of a frame uploading.
+const LOADING_UPLOAD_USEC := 40000
+## The loading screen makes this much of the island resident, coarse levels
+## first, and keeps it: zooming then never waits on the disk. 39M triangles
+## measured 4.7 GB of video memory; the rest streams as before.
+const PRELOAD_TRIANGLES := 40_000_000
 ## Non-root nodes kept resident (drawn or cached) before LRU eviction.
 const RESIDENT_TRIANGLES := 16_000_000
 const RESIDENT_NODES := 360
@@ -42,6 +48,7 @@ class QNode:
 	var refined := false
 	var wanted := false
 	var prefetch := false
+	var pinned := false
 	var state := 0   # 0 absent, 1 decoding, 2 decoded, 3 resident
 	var task := -1
 	var decoded: Dictionary
@@ -73,6 +80,9 @@ var _drawn: Array[QNode] = []
 var _upload_queue: Array[QNode] = []
 var _leaving: Array[QNode] = []
 var _fade_ms := 0
+var _pinned_total := 0
+var _pinned_loaded := 0
+var _pinned_triangles := 0
 ## Per-frame proof numbers, read by the gate probe.
 var holes := 0
 var fallback_nodes := 0
@@ -117,6 +127,15 @@ func setup(data_dir: String, manifest: Dictionary, origin: Vector2, materials: A
 		if not n.children.is_empty() and n.children.size() != 4:
 			push_error("Island node %s has %d children; the bake writes all four or none." % [n.id, n.children.size()])
 			return false
+	var order := _all.duplicate()
+	order.sort_custom(func(a: QNode, b: QNode) -> bool:
+		return a.level < b.level if a.level != b.level else a.triangles < b.triangles)
+	for n in order:
+		if _pinned_triangles + n.triangles > PRELOAD_TRIANGLES and n.level > 0:
+			break
+		n.pinned = true
+		_pinned_total += 1
+		_pinned_triangles += n.triangles
 	return not _roots.is_empty()
 
 
@@ -129,13 +148,13 @@ func set_night(night: float, ocean: Color) -> void:
 			n.ground.set_shader_parameter("ocean", ocean)
 
 
-## True until every root and the first view's wanted nodes are resident.
+## True until the first view and the whole preload set are resident.
 func loading() -> bool:
-	return not _ready_once
+	return not _ready_once or _pinned_loaded < _pinned_total
 
 
 func load_progress() -> Vector2:
-	return Vector2(_wanted_loaded, maxi(1, _wanted_total))
+	return Vector2(_wanted_loaded + _pinned_loaded, maxi(1, _wanted_total + _pinned_total))
 
 
 func update_view(_center: Vector2, _zoom: float, view_size: Vector2) -> void:
@@ -146,9 +165,11 @@ func update_view(_center: Vector2, _zoom: float, view_size: Vector2) -> void:
 	var planes := camera.get_frustum()
 	_wanted_total = 0
 	_wanted_loaded = 0
+	_pinned_loaded = 0
 	for n in _all:
 		n.wanted = false
 		n.prefetch = false
+		_pinned_loaded += int(n.pinned and n.state == 3)
 	for root in _roots:
 		_select(root, camera, planes, view_size.y)
 	_collect_jobs()
@@ -315,11 +336,13 @@ func _dispatch() -> void:
 	var eye := Vector2(camera.global_position.x, camera.global_position.z) if camera != null else Vector2.ZERO
 	var queue: Array[QNode] = []
 	for n in _all:
-		if (n.wanted or n.prefetch) and n.state == 0:
+		if (n.wanted or n.prefetch or n.pinned) and n.state == 0:
 			queue.append(n)
 	queue.sort_custom(func(a: QNode, b: QNode) -> bool:
 		if a.wanted != b.wanted:
 			return a.wanted
+		if a.pinned != b.pinned:
+			return a.pinned
 		if a.level != b.level:
 			return a.level < b.level
 		return (a.corner + Vector2.ONE * a.size * 0.5).distance_squared_to(eye) < (b.corner + Vector2.ONE * b.size * 0.5).distance_squared_to(eye))
@@ -415,7 +438,8 @@ static func _with_skirt(arrays: Array, depth: float) -> Array:
 func _upload() -> void:
 	var start := Time.get_ticks_usec()
 	_upload_queue.sort_custom(func(a: QNode, b: QNode) -> bool: return a.level < b.level)
-	while not _upload_queue.is_empty() and Time.get_ticks_usec() - start < UPLOAD_BUDGET_USEC:
+	var budget := LOADING_UPLOAD_USEC if loading() else UPLOAD_BUDGET_USEC
+	while not _upload_queue.is_empty() and Time.get_ticks_usec() - start < budget:
 		var n: QNode = _upload_queue.pop_front()
 		if n.state != 2:
 			continue
@@ -459,15 +483,17 @@ func _upload() -> void:
 
 ## Drop least recently drawn non-root nodes past the residency budget.
 func _evict() -> void:
-	if resident_triangles <= RESIDENT_TRIANGLES and resident_nodes <= RESIDENT_NODES:
+	var tri_cap := RESIDENT_TRIANGLES + _pinned_triangles
+	var node_cap := RESIDENT_NODES + _pinned_total
+	if resident_triangles <= tri_cap and resident_nodes <= node_cap:
 		return
 	var spare: Array[QNode] = []
 	for n in _all:
-		if n.state == 3 and n.level > 0 and not n.drawn and not n.wanted and not n.leaving and not n.prefetch:
+		if n.state == 3 and n.level > 0 and not n.drawn and not n.wanted and not n.leaving and not n.prefetch and not n.pinned:
 			spare.append(n)
 	spare.sort_custom(func(a: QNode, b: QNode) -> bool: return a.used < b.used)
 	for n in spare:
-		if resident_triangles <= RESIDENT_TRIANGLES and resident_nodes <= RESIDENT_NODES:
+		if resident_triangles <= tri_cap and resident_nodes <= node_cap:
 			return
 		n.body.queue_free()
 		n.body = null
