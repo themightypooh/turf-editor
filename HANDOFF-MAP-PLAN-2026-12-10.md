@@ -38,3 +38,32 @@ Local commits only, never push. Hard timeouts on every exe/bake/ingest. Kill onl
 - Roads: procedural markings (centre/lane/curb lines, US dash pattern) from the lane graph, only at <= 1 m/px ground step (roads3d.rs).
 - Props: 15 procedural stand-ins in map3d_scenery.gd: bench, streetlight, pylon, sign, stop sign, bollard, parasol, cabinet, container, lifeguard tower, planter, traffic signal (+ palm/broadleaf/conifer). Real game props pass the bake only if prop_ reach >= 1.5 m (placements.rs ~line 139).
 Genuinely missing accents: distinct glass, pools/fountains. Everything else in the accent list already exists and should just be tuned to sit right against grey clay.
+
+## Execution 2026-12-10 (steps 2-3, region only; full bake NOT run)
+- Outskirts check: exe serves format-4 region bake (AIScratch exe/map3d/island),
+  not repo v18. Outside regions only coarse L0 nodes exist (24 m error, no
+  children; e.g. Kalaga 543 tris vs 55,994 clay tris in v18) — shredded at
+  full zoom because no finer node was ever baked there. Hypothesis confirmed
+  in effect; full bake is the fix.
+- Step 2 ingest done: 23,055 listed, 16,310 already cached, 6,745 extracted,
+  6,957 reduced, 112 failed (all file-not-found), 1,761 s. Found after:
+  23,036/23,055, 19 missing. Cache 102,813 .tmc.
+- Prop filter: reach >= 0.75 m (footprint >= 1.5 m; covers >= 2.5 m tall),
+  was reach >= 1.5 m (3 m footprint). Tests pass.
+- Region rebake: 333 s, 466 nodes, 716 MB (was 521 MB), L2 47.3M tris,
+  absent resources in bake 2,224, over_budget 0. VRAM in probe 5,119 MB
+  (was 4,683 MB). Screenshots AIScratch step2\ before_/after_ (downtown,
+  planter, plaza planter, airport canopy).
+- Step 3 grey clay #C8C4B8, vertex colour dropped for opaque, roads keep
+  paint, night windows kept. Glass 3 variants side by side in AIScratch
+  step3\glass_variants_side_by_side.png — Po to pick, default variant 0 is
+  a placeholder. Downtown glass submesh is mostly bands/pyramids; tower
+  facades are opaque submesh, missing glass members (#7) still extraction.
+- Ground 8 px/m NOT landed: source raster is 4 px/m (SS=2), scale=4 breaks
+  sampling (ss=0) and derived VRAM +2.8-3.5 GB over the 8 GB card. Needs
+  SS=4 + loader resize + budget cut, test-bake + measure first. P6 lower
+  lane cause confirmed (single-layer RoadPixel), fix needs Rust + rebake.
+- Full-island bake estimate (derived): region bake 333 s for 2 regions;
+  island detail everywhere is not a linear scale-up of that (region roots
+  10/266 with detail). Do not start without Po go + a timed extrapolation
+  from a larger test region. 3 h cap unverified.

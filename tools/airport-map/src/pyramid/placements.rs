@@ -64,9 +64,13 @@ pub enum Category {
     Prefab,
     /// Small structure, reach < 8 m, non-prefab: detail only.
     Small,
-    /// `prop_*` with reach >= 1.5 m: detail only.
+    /// `prop_*` kept when readable at street zoom: footprint >= 1.5 m on
+    /// any side or >= 2.5 m tall. Reach is the bounding radius, so a
+    /// 1.5 m footprint is reach >= 0.75 m; anything 2.5 m tall has a
+    /// bounding radius of at least 1.25 m and is kept by the same test.
+    /// Detail only.
     Prop,
-    /// `prop_*` below 1.5 m reach: counted, excluded from geometry.
+    /// `prop_*` below the readable threshold: counted, excluded.
     PropSmallExcluded,
     /// Vegetation: scenery proxy path, never payload geometry.
     VegScenery,
@@ -136,7 +140,13 @@ pub fn classify(name: &str, kind: &str, scope: &str, reach: f64) -> (Category, u
         return (Category::Clutter, 0);
     }
     if name.starts_with("prop_") {
-        return if reach >= 1.5 {
+        // Readable-prop threshold (Po, 2026-12-10): footprint >= 1.5 m
+        // on any side OR >= 2.5 m tall. Reach = bounding radius, so
+        // footprint >= 1.5 m is reach >= 0.75 m, which also covers
+        // every prop 2.5 m tall (radius >= 1.25 m). The old reach >=
+        // 1.5 m test demanded a 3 m footprint and dropped benches,
+        // pumps and canopy columns.
+        return if reach >= 0.75 {
             (Category::Prop, LOD_DETAIL)
         } else {
             (Category::PropSmallExcluded, 0)
@@ -615,6 +625,12 @@ mod tests {
         assert_eq!(classify("prefab_wall", e.0, e.1, 3.0), (Category::Prefab, LOD_DETAIL | LOD_PARENT1));
         assert_eq!(classify("prefab_wall", e.0, e.1, 9.0), (Category::Prefab, 0b111));
         assert_eq!(classify("prop_bench", e.0, e.1, 2.0), (Category::Prop, LOD_DETAIL));
+        // Footprint >= 1.5 m is reach >= 0.75 m: a real bench (reach
+        // 1.33) and a 2.5 m tall column (reach >= 1.25) are kept, a
+        // bollard (reach 0.64, 1.28 m across) is not.
+        assert_eq!(classify("prop_am_bench_01b", e.0, e.1, 1.33), (Category::Prop, LOD_DETAIL));
+        assert_eq!(classify("prop_column", e.0, e.1, 1.25), (Category::Prop, LOD_DETAIL));
+        assert_eq!(classify("prop_am_bollard_01a", e.0, e.1, 0.64), (Category::PropSmallExcluded, 0));
         assert_eq!(classify("prop_cup", e.0, e.1, 0.2), (Category::PropSmallExcluded, 0));
         assert_eq!(classify("veg_palm", e.0, e.1, 5.0), (Category::VegScenery, 0));
         assert_eq!(classify("dn_treehouse", e.0, e.1, 20.0), (Category::VegScenery, 0));

@@ -261,6 +261,29 @@ func _select(n: QNode, camera: Camera3D, planes: Array[Plane], view_h: float) ->
 			c.prefetch = true
 
 
+## Swap one payload submesh material ([opaque, glass, road]) live: future
+## uploads read _materials, resident nodes swap any surface still carrying
+## the old material (empty submeshes were skipped at upload, so surfaces
+## are matched by material identity, not by index).
+func set_submesh_material(index: int, material: Material) -> void:
+	if index < 0 or index >= _materials.size():
+		return
+	var old := _materials[index]
+	_materials[index] = material
+	if old == material:
+		return
+	for n in _all:
+		if n.state != 3 or n.body == null:
+			continue
+		for m in n.meshes:
+			var instance := m as MeshInstance3D
+			if instance == null or instance.mesh == null:
+				continue
+			for surface in instance.mesh.get_surface_count():
+				if instance.mesh.surface_get_material(surface) == old:
+					instance.mesh.surface_set_material(surface, material)
+
+
 ## Dither share for the shaders: positive draws the arriving pattern, negative
 ## the complementary leaving one (and keeps a leaver's ground whole).
 func _show(n: QNode, value: float) -> void:

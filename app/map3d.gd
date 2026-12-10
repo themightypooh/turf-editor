@@ -20,6 +20,17 @@ static func data_root() -> String:
 
 const TileStream := preload("res://app/map3d_quadtree.gd")
 const BuildingShader := preload("res://app/map3d_blocks.gdshader")
+const GlassShader := preload("res://app/map3d_glass.gdshader")
+## Buildings are one grey clay (map3d_blocks paint_mode 0); the road/deck
+## submesh keeps its baked paint (paint_mode 1). Glass is the one accent:
+## three variants for Po to pick from (2026-12-10), rendered side by side
+## in AIScratch step3. GLASS_DEFAULT is only a placeholder until Po picks.
+const GLASS_VARIANTS := [
+	{"name": "darker glossy grey", "color": Color(0.290, 0.318, 0.345, 1.0), "roughness": 0.18, "specular": 0.65},
+	{"name": "pale blue see-through", "color": Color(0.659, 0.784, 0.847, 0.42), "roughness": 0.08, "specular": 0.70},
+	{"name": "near-black", "color": Color(0.063, 0.071, 0.086, 1.0), "roughness": 0.32, "specular": 0.50},
+]
+const GLASS_DEFAULT := 0
 const MAX_ZOOM := 8.0
 const DETAIL_FOV := 28.0
 const CLOSE_FOV := 17.0
@@ -44,7 +55,10 @@ var _stream: Node3D
 var _camera := Camera3D.new()
 var _environment: Environment
 var _sun: DirectionalLight3D
-var _building_style: ShaderMaterial
+var _opaque_style: ShaderMaterial
+var _road_style: ShaderMaterial
+var _glass_styles: Array[ShaderMaterial] = []
+var _glass_variant := GLASS_DEFAULT
 var _ocean: Color
 var _sun_vector: Vector3
 var _clock_text: Label
@@ -98,10 +112,16 @@ func _ready() -> void:
 		min_zoom = 0.018
 		_stream = TileStream.new()
 		add_child(_stream)
-		_building_style = ShaderMaterial.new()
-		_building_style.shader = BuildingShader
+		_opaque_style = _make_style(BuildingShader, {"paint_mode": 0})
+		_road_style = _make_style(BuildingShader, {"paint_mode": 1})
+		for variant in GLASS_VARIANTS:
+			_glass_styles.append(_make_style(GlassShader, {
+				"glass_color": variant.color,
+				"glass_roughness": variant.roughness,
+				"glass_specular": variant.specular,
+			}))
 		var data_dir := data_root().path_join("island")
-		if not _stream.setup(data_dir, manifest, _origin, [_building_style, _building_style, _building_style]):
+		if not _stream.setup(data_dir, manifest, _origin, [_opaque_style, _glass_styles[_glass_variant], _road_style]):
 			push_error("Could not load the 3D island map.")
 			return
 	elif not _load_airport(manifest, blocks_material):
@@ -246,13 +266,33 @@ func set_hour(hour: float) -> void:
 	bearing.y *= lerpf(0.44, 0.68, daylight)
 	_sun.position = bearing * 50.0
 	_sun.look_at(Vector3.ZERO, Vector3.UP)
-	_building_style.set_shader_parameter("night", night)
-	_building_style.set_shader_parameter("sun_dir", _sun.global_transform.basis.z)
-	_building_style.set_shader_parameter("fill", 0.07 * daylight)
+	for style in [_opaque_style, _road_style] + _glass_styles:
+		if style != null:
+			style.set_shader_parameter("night", night)
+			style.set_shader_parameter("sun_dir", _sun.global_transform.basis.z)
+			style.set_shader_parameter("fill", 0.07 * daylight)
 	_stream.set_night(night, ocean)
 	if _clock_text != null:
 		var minutes := roundi(hour * 60.0)
 		_clock_text.text = "%02d:%02d" % [minutes / 60, minutes % 60]
+
+
+func _make_style(shader: Shader, params: Dictionary) -> ShaderMaterial:
+	var style := ShaderMaterial.new()
+	style.shader = shader
+	for key in params:
+		style.set_shader_parameter(key, params[key])
+	return style
+
+
+## Switch the glass submesh to one of GLASS_VARIANTS, live: nodes already
+## resident swap surface material, nodes still streaming pick it up from
+## the stream's material list.
+func set_glass_variant(index: int) -> void:
+	if index < 0 or index >= _glass_styles.size() or _stream == null:
+		return
+	_glass_variant = index
+	_stream.set_submesh_material(1, _glass_styles[index])
 
 
 func _load_airport(manifest: Dictionary, blocks_material: StandardMaterial3D) -> bool:

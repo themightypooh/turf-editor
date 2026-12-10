@@ -5,6 +5,15 @@ uniform float night = 0.0;
 /// Direction toward the sun in world space, and how much sky fill to add.
 uniform vec3 sun_dir = vec3(-0.42, 0.744, -0.52);
 uniform float fill = 0.0;
+/// 0 = opaque buildings: ONE grey clay for every face, payload vertex
+/// colour ignored (Po, 2026-12-10: depth from lighting + shadows only).
+/// 1 = road/deck submesh: keep the baked road paint so decks and ramps
+/// stay readable against the clay and the coloured ground.
+uniform int paint_mode = 0;
+/// The clay grey, sRGB components (200, 196, 184) / 255: warm light grey
+/// matched to the old downtown look target's rendered roofs (~203,203,197
+/// at 13:00). Converted to linear below, same as payload paint.
+uniform vec3 clay_color = vec3(0.784, 0.769, 0.722);
 /// Payload colours ride in CUSTOM0 (RGBA8), flat normals in CUSTOM1
 /// (RGBA8 snorm); one palette at every LOD since manifest format v3.
 /// Level cross-fade from the stream: positive draws the arriving dither
@@ -30,7 +39,7 @@ void fragment() {
 	if (fade < 0.0 ? d < 1.0 + fade : d >= fade) {
 		discard;
 	}
-	vec3 c = paint.rgb;
+	vec3 c = paint_mode == 1 ? paint.rgb : clay_color;
 	vec3 albedo = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
 	ALBEDO = albedo;
 	ROUGHNESS = 1.0;
@@ -41,7 +50,8 @@ void fragment() {
 	float side = n.y > 0.7 ? 1.0 : 0.62 + 0.26 * dot(normalize(n.xz + vec2(1e-4)), sun_flat)
 		+ 0.12 * dot(normalize(n.xz + vec2(1e-4)), vec2(-sun_flat.y, sun_flat.x));
 	EMISSION = albedo * fill * side;
-	if (night > 0.01 && abs(facing.y) < 0.15 && world.y > 8.0) {
+	// Procedural lit windows are a building cue; road decks never get them.
+	if (paint_mode == 0 && night > 0.01 && abs(facing.y) < 0.15 && world.y > 8.0) {
 		vec2 wall = vec2(dot(world.xz, normalize(vec2(facing.z, -facing.x))) / 3.7, world.y / 3.25);
 		vec2 cell = floor(wall);
 		vec2 in_window = abs(fract(wall) - vec2(0.50, 0.60));
