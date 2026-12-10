@@ -39,7 +39,8 @@ void fragment() {
 	if (fade < 0.0 ? d < 1.0 + fade : d >= fade) {
 		discard;
 	}
-	vec3 c = paint_mode == 1 ? paint.rgb : clay_color;
+	// Po pick 2026-12-10: real material colours (F) at 75% over light grey.
+	vec3 c = paint_mode == 1 ? paint.rgb : mix(vec3(0.76, 0.75, 0.72), paint.rgb, 0.75);
 	vec3 albedo = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
 	ALBEDO = albedo;
 	ROUGHNESS = 1.0;
