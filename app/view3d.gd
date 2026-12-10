@@ -46,6 +46,9 @@ var world_root: Node3D       # the interior space root (turned -90° about X: in
 var overlay: Control
 var outside := false
 var show_rooms := true
+## Bare editor: no scale / cursor readout strip and no "This building is empty" card over the view.
+## The orientation widget (click an axis to look along it) stays: it is a camera control.
+var bare := false
 
 var target := Vector3(2, 1, 0)   # world space
 var yaw := 0.7
@@ -2191,27 +2194,9 @@ func _end_place(placed: bool, notify := true) -> void:
 
 
 ## Put a library model down at an interior point, turned `yaw` radians (one undo step). Returns the slot or -1.
+## The placing logic itself lives in EditorOps (app/editor_ops.gd); this name stays for existing callers.
 static func place_with_yaw(e: Editor, model: String, p: Vector3, yaw: float, model_scale := Vector2.ONE, snap_position := true) -> int:
-	var s = e.get("snap_step")
-	var st := float(s) if s != null and float(s) > 0.0 else 0.25
-	if e.snap and snap_position:
-		p.x = snappedf(p.x, st)
-		p.y = snappedf(p.y, st)
-	var pos := [p.x, p.y, p.z]
-	if e.doc.spares().is_empty():
-		return e.place_model(model, pos, yaw, {}, model_scale)
-	e.begin("Place %s" % e.doc.label_of(model))
-	var i := e.place_model(model, pos, yaw, {}, model_scale)
-	if i < 0:
-		e.drop_undo()
-		return -1
-	e.after_edit([i])
-	e.placing_now = true
-	e.select([i])
-	e.placing_now = false
-	e.record_placed_models([model])
-	e.toast.emit("Placed [b]%s[/b]." % e.doc.label_of(model), "ok", 2600, false)
-	return i
+	return EditorOps.place_with_yaw(e, model, p, yaw, model_scale, snap_position)
 
 
 # ---------------------------------------------------------------- drop from the library
@@ -2345,7 +2330,8 @@ func _draw_overlay() -> void:
 	if _font == null or ed == null:
 		return
 	_draw_axis_widget()
-	_draw_readout()
+	if not bare:
+		_draw_readout()
 	if wall_tool and wall_tool.active:
 		var w_pieces := wall_tool.preview_pieces()
 		var ok := ed.doc.spares().size() >= w_pieces.size()
@@ -2381,7 +2367,7 @@ func _draw_overlay() -> void:
 		_draw_pill(label, Vector2(at.x, label_y))
 		if _place.mode == "click":
 			_draw_pill(("Keep placing on · click to place · R turn · Esc stop" if ed.keep_placing else "Click place · Shift+click repeat · R turn · Esc cancel"), Vector2(at.x, label_y + 24.0))
-	if _empty_hint and ed.mode == "3d":
+	if _empty_hint and ed.mode == "3d" and not bare:
 		_draw_empty_card()
 
 
