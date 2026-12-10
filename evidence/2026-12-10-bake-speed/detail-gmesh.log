@@ -1,0 +1,70 @@
+placements: duplicate = 3695
+placements: excluded = 1175626
+placements: records = 1552583
+placements: small_or_scoped = 169190
+placements: structure = 53418
+placements: terrain = 45013
+placements: unnamed = 581
+placements: reconciliation source=1552583 sum=1552583 payload=696570 scenery_diverted=102433
+map3d: 1656293 distinct scenery placements in 1785 tiles
+map3d roads: 145328 strips from source links, 41675 marked and 64283 parking/access
+island: inputs loaded in 11.1s
+island: 266 roots (10 with detail), 693790 owned payload placements, 2224 absent resources
+island: 8/266 roots, 28s
+island: 16/266 roots, 37s
+island: 24/266 roots, 48s
+island: 32/266 roots, 56s
+island: 40/266 roots, 64s
+island: 48/266 roots, 70s
+island: 56/266 roots, 75s
+island: 64/266 roots, 83s
+island: 72/266 roots, 90s
+island: 80/266 roots, 100s
+island: 88/266 roots, 107s
+island: 96/266 roots, 117s
+island: 104/266 roots, 128s
+island: 112/266 roots, 138s
+island: 120/266 roots, 143s
+island: 128/266 roots, 150s
+island: 136/266 roots, 158s
+island: 144/266 roots, 164s
+island: 152/266 roots, 170s
+island: 160/266 roots, 176s
+island: 168/266 roots, 185s
+island: 176/266 roots, 192s
+island: 184/266 roots, 198s
+island: 192/266 roots, 204s
+island: 200/266 roots, 209s
+island: 208/266 roots, 214s
+island: 216/266 roots, 219s
+island: 224/266 roots, 224s
+island: 232/266 roots, 227s
+island: 240/266 roots, 238s
+island: 248/266 roots, 243s
+island: 256/266 roots, 245s
+island: 264/266 roots, 249s
+island: 266/266 roots, 262s
+ISLAND NODES: L0 266 (1464067 tris, max 108873), L1 40 (3538026 tris), L2 160 (47299028 tris, 60469 scenery)
+ISLAND GATES: recon 1552583/1552583 owned 693790 = roots 693790 (+1953 tv/pylon, 827 off-grid), structures 30448, absent 2224, over_budget 0, roots_tris 1464067/3000000
+PROFILE: wall 262.5s, 3594.9s thread time in phases (16 threads)
+PROFILE: ground.prepare_block       839.2s  23.3%      785 calls    1069.1 ms/call
+PROFILE: ground.rasterize           786.7s  21.9%     4256 calls     184.8 ms/call
+PROFILE: ground.tile               1169.4s  32.5%     4256 calls     274.8 ms/call
+PROFILE: ground.downsample           90.9s   2.5%     1330 calls      68.3 ms/call
+PROFILE: payload.bake1              595.3s  16.6%      466 calls    1277.4 ms/call
+PROFILE: payload.rebake              17.3s   0.5%        3 calls    5776.4 ms/call
+PROFILE: (in bake) tmc.read         280.7s   7.8%    59840 calls       4.7 ms/call
+PROFILE: write.t3                    51.2s   1.4%      466 calls     109.9 ms/call
+PROFILE: write.webp                  42.9s   1.2%      466 calls      92.1 ms/call
+PROFILE: write.height                 1.2s   0.0%      466 calls       2.5 ms/call
+PROFILE: write.scenery                0.7s   0.0%      160 calls       4.2 ms/call
+PROFILE: node.lanes                   0.1s   0.0%      466 calls       0.2 ms/call
+PROFILE: (in tile) roads             32.5s   0.9%     4256 calls       7.6 ms/call
+PROFILE: (in tile) cover             66.3s   1.8%     4256 calls      15.6 ms/call
+PROFILE: (in tile) main             462.2s  12.9%     4256 calls     108.6 ms/call
+PROFILE: (in tile) masks            340.4s   9.5%     4256 calls      80.0 ms/call
+PROFILE: (in tile) final            254.1s   7.1%     4256 calls      59.7 ms/call
+PROFILE: (in tile) heights            3.2s   0.1%     4256 calls       0.8 ms/call
+PROFILE: (in block) tmc.read        537.9s  15.0%    70077 calls       7.7 ms/call
+PROFILE: (in block) looks            19.8s   0.6%    34436 calls       0.6 ms/call
+ISLAND BAKE: 466 nodes, 716644732 bytes in C:\Users\themi\AIScratch\turf-editor\bake-speed\out-detail-gmesh, 262.5s

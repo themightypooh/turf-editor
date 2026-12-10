@@ -1,0 +1,49 @@
+placements: duplicate = 3689
+placements: excluded = 1175632
+placements: records = 1552583
+placements: small_or_scoped = 169190
+placements: structure = 53418
+placements: terrain = 45013
+placements: unnamed = 581
+placements: reconciliation source=1552583 sum=1552583 payload=696563 scenery_diverted=102433
+map3d: 1656293 distinct scenery placements in 1785 tiles
+map3d roads: 145328 strips from source links, 41675 marked and 64283 parking/access
+island: inputs loaded in 14.7s
+island: 266 roots (1 with detail), 693783 owned payload placements, 2224 absent resources
+island: 8/266 roots, 36s
+island: 16/266 roots, 48s
+island: 24/266 roots, 57s
+island: 32/266 roots, 67s
+island: 40/266 roots, 74s
+island: 48/266 roots, 85s
+island: 56/266 roots, 96s
+island: 64/266 roots, 102s
+island: 72/266 roots, 112s
+island: 80/266 roots, 119s
+island: 88/266 roots, 127s
+island: 96/266 roots, 133s
+island: 104/266 roots, 141s
+island: 112/266 roots, 148s
+island: 120/266 roots, 156s
+island: 128/266 roots, 162s
+island: 136/266 roots, 171s
+island: 144/266 roots, 179s
+island: 152/266 roots, 185s
+island: 160/266 roots, 193s
+island: 168/266 roots, 199s
+island: 176/266 roots, 206s
+island: 184/266 roots, 214s
+island: 192/266 roots, 218s
+island: 200/266 roots, 227s
+island: 208/266 roots, 231s
+island: 216/266 roots, 240s
+island: 224/266 roots, 248s
+island: 232/266 roots, 258s
+island: 240/266 roots, 265s
+island: 248/266 roots, 276s
+island: 256/266 roots, 280s
+island: 264/266 roots, 283s
+island: 266/266 roots, 284s
+ISLAND NODES: L0 266 (1459406 tris, max 108873), L1 4 (932814 tris), L2 16 (12276411 tris, 5869 scenery)
+ISLAND GATES: recon 1552583/1552583 owned 693783 = roots 693783 (+1953 tv/pylon, 827 off-grid), structures 30444, absent 2224, over_budget 0, roots_tris 1459406/3000000
+ISLAND BAKE: 286 nodes, 213304508 bytes in C:\Users\themi\AIScratch\turf-editor\shape-fix\after\map3d\island, 283.6s
