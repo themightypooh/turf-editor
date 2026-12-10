@@ -9,8 +9,7 @@ extends Control
 
 signal open_room(dir: String)
 signal game_library_changed
-
-const IslandMapWindow := preload("res://app/map3d_window.gd")
+signal open_map
 
 # docs/ui-system.md colours
 const BG := Color("0f1016")
@@ -68,9 +67,6 @@ var _ml_percent: Label
 var _ml_poll := 0.0
 var _ml_tick := 0.0
 var _game_dlg: FileDialog
-
-var _area_win: AreaOpen
-var _island_win: Window
 
 
 func _init() -> void:
@@ -198,7 +194,7 @@ func _ready() -> void:
 	var tiles := UITheme.row(24)
 	tiles.alignment = BoxContainer.ALIGNMENT_CENTER
 	tiles.add_child(_tile("plus", "New room", "Start an empty room", _ask_new_room))
-	tiles.add_child(_tile("map-pin", "Open map", "Pick a spot on the island", _open_area))
+	tiles.add_child(_tile("map-pin", "Open map", "The whole island in 3D", open_map.emit))
 	col.add_child(tiles)
 
 	var open_btn := _btn("Open…", "", 56, 22)
@@ -600,30 +596,6 @@ func _unhandled_key_input(ev: InputEvent) -> void:
 	elif _sheet.visible:
 		_hide_sheet()
 		get_viewport().set_input_as_handled()
-
-
-# ---------------------------------------------------------------- map windows
-func _open_area() -> void:
-	## One map window: a second click brings the open one forward instead of starting a second index build.
-	if is_instance_valid(_area_win) and not _area_win.is_queued_for_deletion():
-		_area_win.show()
-		_area_win.grab_focus()
-		return
-	var w := AreaOpen.new()
-	_area_win = w
-	add_child(w)
-	w.picked.connect(func(dir: String): open_room.emit(dir))
-
-
-func _open_island() -> void:
-	## The whole island in 3D (also reached from the map picker's overview button).
-	if is_instance_valid(_island_win) and not _island_win.is_queued_for_deletion():
-		_island_win.show()
-		_island_win.grab_focus()
-		return
-	var w := IslandMapWindow.new()
-	_island_win = w
-	add_child(w)
 
 
 static func slug_of(raw: String) -> String:

@@ -1,8 +1,11 @@
-## Entry point for TURF: manages HomeScreen <-> EditorUI, CLI args, and save-on-close.
+## Entry point for TURF: manages HomeScreen <-> EditorUI / 3D map, CLI args, and save-on-close.
 extends Control
+
+const IslandMapView := preload("res://app/map3d_view.gd")
 
 var _home: HomeScreen
 var _editor: EditorUI
+var _map_view: Control
 
 
 func _ready() -> void:
@@ -135,9 +138,11 @@ func _show_home() -> void:
 	if _editor:
 		_editor.queue_free()
 		_editor = null
+	_close_map()
 	if _home == null:
 		_home = HomeScreen.new()
 		_home.open_room.connect(_open_room)
+		_home.open_map.connect(_show_map)
 		_home.game_library_changed.connect(func():
 			if is_instance_valid(_editor):
 				_editor.library.refresh_game_library())
@@ -147,9 +152,26 @@ func _show_home() -> void:
 		_home.refresh_rooms()
 
 
+## The whole island in 3D, in this window: its own loading screen covers it until the view is in.
+func _show_map() -> void:
+	if _home:
+		_home.visible = false
+	if not is_instance_valid(_map_view):
+		_map_view = IslandMapView.new()
+		_map_view.back.connect(_show_home)
+		add_child(_map_view)
+
+
+func _close_map() -> void:
+	if is_instance_valid(_map_view):
+		_map_view.queue_free()
+	_map_view = null
+
+
 func _open_room(dir: String) -> void:
 	if _home:
 		_home.visible = false
+	_close_map()
 	if _editor:
 		_editor.queue_free()
 		_editor = null
