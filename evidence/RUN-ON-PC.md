@@ -140,7 +140,8 @@ Copy-Item "$Repo\map3d\island\foliage.bin" "$Scratch\task3\patch\map3d\island\" 
 - `ingest.log` and `ingest.log.err` from 3b (the `re-pulled for pool and fountain water` and `MAP-3D INGEST` lines matter)
 - from 3c: `bake.log`, `bake.log.err`, and `map3d\island\manifest.json` and
   `reconciliation.json` (the json files only, no mesh data). The bake log's
-  `map3d scenery census` lines tell me which plant names still have no stand-in.
+  `map3d scenery census` lines tell me which plant names still have no stand-in, and the
+  `map3d vehicle census` lines show what parked cars and planes can be placed from.
 - `shots-shape\` and `shots-trees\` (PNGs + logs)
 - the gate folder as in 2d (images under 5 MB)
 - `cargo test` pass count, and any `SCRIPT ERROR` or `Parse Error` from the export

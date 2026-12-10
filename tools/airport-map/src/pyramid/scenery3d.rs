@@ -342,7 +342,7 @@ pub(super) fn load(ordinary: &[Placement]) -> Result<Tiles> {
         }
         let reach = row.archetype.as_deref().and_then(|hex| u32::from_str_radix(hex, 16).ok())
             .and_then(|hash| reaches.get(&hash.to_string()).copied()).unwrap_or(2.0);
-        census.note(&name, reach);
+        census.note(&name, reach, None);
         let Some(kind) = variant(&name) else { continue };
         if kind == Kind::Container && reach < 2.4 || tall_grass(&name) && reach < GRASS_MIN_REACH {
             continue;
@@ -367,16 +367,35 @@ pub(super) fn load(ordinary: &[Placement]) -> Result<Tiles> {
 #[derive(Default)]
 pub(super) struct Census {
     families: HashMap<String, (usize, f64)>,
+    /// Vehicle, aircraft and gate families: count, reach and one position,
+    /// to find what parked cars and planes can stand on.
+    vehicles: HashMap<String, (usize, f64, Option<[f64; 2]>)>,
+}
+
+/// Name tokens that mark a vehicle, an aircraft, a jet bridge or a parking spot.
+const VEHICLE_TOKENS: &[&str] = &[
+    "car", "cars", "veh", "vehicle", "vehicles", "parked", "parking", "carpark", "truck", "van", "suv",
+    "plane", "airplane", "aircraft", "airliner", "jet", "jetway", "jetbridge", "airbridge", "boeing",
+    "cessna", "airbus", "gate", "apron", "hangar",
+];
+
+fn family_of(name: &str) -> String {
+    name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '_').to_owned()
 }
 
 impl Census {
-    pub(super) fn note(&mut self, name: &str, reach: f64) {
+    pub(super) fn note(&mut self, name: &str, reach: f64, position: Option<[f64; 3]>) {
+        if name.split(['_', '-', '.']).any(|t| VEHICLE_TOKENS.contains(&t)) {
+            let entry = self.vehicles.entry(family_of(name)).or_insert((0, 0.0, None));
+            entry.0 += 1;
+            entry.1 = entry.1.max(reach);
+            entry.2 = entry.2.or(position.map(|p| [p[0], p[1]]));
+        }
         let watched = name.starts_with("veg_") || has(name, &["hydrant", "driftwood"]);
         if !watched || variant(name).is_some() {
             return;
         }
-        let family = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '_').to_owned();
-        let entry = self.families.entry(family).or_insert((0, 0.0));
+        let entry = self.families.entry(family_of(name)).or_insert((0, 0.0));
         entry.0 += 1;
         entry.1 = entry.1.max(reach);
     }
@@ -388,6 +407,14 @@ impl Census {
         println!("map3d scenery census ({source}): {total} vegetation/hydrant/driftwood placements not in the scenery (some may be drawn as buildings), {} families", rows.len());
         for (family, (count, reach)) in rows.into_iter().take(60) {
             println!("  not in scenery {count:>7} {family} (reach up to {reach:.2} m)");
+        }
+        let mut rows: Vec<_> = self.vehicles.iter().collect();
+        rows.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(a.0.cmp(b.0)));
+        let total: usize = rows.iter().map(|r| r.1.0).sum();
+        println!("map3d vehicle census ({source}): {total} vehicle/aircraft/gate/parking placements, {} families", rows.len());
+        for (family, (count, reach, at)) in rows.into_iter().take(80) {
+            let at = at.map(|p| format!(", one at {:.0},{:.0}", p[0], p[1])).unwrap_or_default();
+            println!("  vehicle family {count:>7} {family} (reach up to {reach:.2} m{at})");
         }
     }
 }
@@ -550,6 +577,19 @@ mod tests {
         assert_eq!(Kind::Scrub as u32, 16);
         assert_eq!(Kind::Hydrant as u32, 17);
         assert_eq!(Kind::Debris as u32, 18);
+    }
+
+    #[test]
+    fn vehicle_census_counts_whole_name_tokens_only() {
+        let mut census = Census::default();
+        census.note("prop_parked_car_01a", 2.4, Some([10.0, 20.0, 0.0]));
+        census.note("prop_parked_car_02", 2.4, None);
+        census.note("ap_jetway_01", 20.0, None);
+        census.note("prop_card_table", 1.0, Some([0.0, 0.0, 0.0]));
+        census.note("scarlet_bld_01", 30.0, None);
+        assert_eq!(census.vehicles.len(), 3);
+        assert_eq!(census.vehicles["prop_parked_car_01a"].2, Some([10.0, 20.0]));
+        assert_eq!(census.vehicles["ap_jetway"].0, 1);
     }
 
     #[test]

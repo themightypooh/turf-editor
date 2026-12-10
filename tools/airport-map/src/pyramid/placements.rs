@@ -476,7 +476,7 @@ fn build_table(cache: &Path, min_reach: f64, include_scenery: bool) -> Result<Ta
             };
             let reach = reaches.get(&key).copied().unwrap_or(0.0) * r.scale[0].abs().max(r.scale[1].abs());
             if include_scenery {
-                census.note(name, reach);
+                census.note(name, reach, Some(r.position));
             }
             let (mut category, mut lod_mask) = classify(name, &r.kind, &r.scope, reach);
             if is_sky_shell(name, r.position[2]) {
