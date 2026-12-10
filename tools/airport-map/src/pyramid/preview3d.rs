@@ -18,6 +18,8 @@ const HEIGHT_STEP: usize = 2;
 pub(super) const GROUND_GUTTER: usize = 4;
 const HEIGHT_SIDE: usize = TILE_PX / (HEIGHT_STEP * 2) + 1;
 const MIN_ROOF_AREA: f64 = 10.0;
+const MIN_PLANT_AREA: f64 = 2.0;
+const MIN_PARAPET_AREA: f64 = 1.2;
 /// Procedural street detail drawn from the source lane graph: a light curb
 /// edge, white lane dividers and a yellow centre line in muted paint tones.
 const CURB: [u8; 3] = [168, 176, 172];
@@ -44,6 +46,11 @@ fn parse_region(coordinates: &Path) -> Result<[f64; 4]> {
 }
 
 pub fn build(args: &[PathBuf]) -> Result<()> {
+    if let Some((flag, rest)) = args.split_first()
+        && flag.as_os_str() == "--audit"
+    {
+        return super::audit3d::audit(rest);
+    }
     if let Some((flag, world_args)) = args.split_first()
         && flag.as_os_str() == "--island"
     {
@@ -112,7 +119,7 @@ pub fn build(args: &[PathBuf]) -> Result<()> {
         let raster = render::rasterize(&bins[0], &materials, b[0], b[3]);
         let quads = water.near([b[0] - m, b[1] - m, b[2] + m, b[3] + m]);
         let (rgb, heights) = ground_tile(&raster, &fallback, &quads, b, None);
-        let (vertices, roofs, walls, skipped) = building_tile(buildings.iter().copied().filter(here), cache_dir, b, bounds, true, None)?;
+        let (vertices, roofs, walls, skipped) = building_tile(buildings.iter().copied().filter(here), cache_dir, b, bounds, true, None, None)?;
         let name = format!("{x}_{y}");
         let texture = format!("{name}.webp");
         let height_file = format!("{name}.height");
@@ -329,24 +336,101 @@ fn keep_roofs(faces: &[(Face, f64, Point)]) -> Vec<bool> {
         }
     }
     let mut areas = vec![0.0; faces.len()];
+    let mut height = vec![0.0; faces.len()];
+    let mut level = vec![0.0; faces.len()];
     let mut spans = vec![[f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY]; faces.len()];
     let components: Vec<_> = (0..faces.len()).map(|i| root(&mut parents, i)).collect();
-    for (&component, &(face, area, _)) in components.iter().zip(faces) {
+    for (&component, &(face, area, normal)) in components.iter().zip(faces) {
         areas[component] += area;
+        height[component] += area * (face[0][2] + face[1][2] + face[2][2]) / 3.0;
+        level[component] += area * normal[2];
         let span = &mut spans[component];
         for [x, y, _] in face {
             *span = [span[0].min(x), span[1].min(y), span[2].max(x), span[3].max(y)];
         }
     }
-    let roof: Vec<_> = areas.into_iter().zip(spans).map(|(area, [w, s, e, n])| {
-        area >= MIN_ROOF_AREA && (e - w).min(n - s) >= 0.6
+    let mut main = vec![false; faces.len()];
+    // Elevation of the highest main deck: thin ledges well below it are
+    // cornices and awnings, whose broken tops read as specks, not roofs.
+    let roof_z = (0..faces.len()).filter(|&i| areas[i] >= MIN_ROOF_AREA)
+        .map(|i| height[i] / areas[i]).fold(f64::NEG_INFINITY, f64::max);
+    let roof: Vec<_> = areas.iter().zip(&level).zip(spans).enumerate().map(|(i, ((&area, &level), [w, s, e, n]))| {
+        let narrow = (e - w).min(n - s);
+        let length = (e - w).hypot(n - s).max(1e-6);
+        main[i] = area >= MIN_ROOF_AREA && narrow >= 0.6;
+        // Main decks, small rooftop plant and penthouse boxes, and the flat
+        // tops of parapets, ribs and copings (wider than a rail or pipe).
+        let tier = super::proxy3d::detail_tier();
+        let (plant, parapet, width) = match tier {
+            0 => (MIN_PLANT_AREA, MIN_PARAPET_AREA, 0.18),
+            1 | 2 => (1.0, 0.6, 0.15),
+            _ => (0.5, 0.3, 0.10),
+        };
+        let narrow_min = if tier >= 3 { 0.3 } else { 0.6 };
+        main[i]
+            || area >= plant && narrow >= narrow_min
+            || area >= parapet && area / length >= width && level >= 0.9 * area
+                && (tier == 0 || area / length >= 0.3 || height[i] / area >= roof_z - 2.5)
     }).collect();
-    let has_main_roof = roof.contains(&true);
+    // Members without any main deck (walls, kiosks, pipes) keep every facet.
+    let has_main_roof = main.contains(&true);
     components.into_iter().map(|i| !has_main_roof || roof[i]).collect()
+}
+
+/// The cached LOD0 member a placement refers to.
+pub(super) fn placed_member<'a>(mesh: &'a cache::Resource, p: &Placement) -> Option<&'a cache::Member> {
+    mesh.members.iter().find(|m| m.name == p.member)
+        .or_else(|| (mesh.members.len() == 1).then(|| &mesh.members[0]))
+}
+
+/// One placed member in world metres, split by the role each facet plays in
+/// the proxy: retained upward roof facets, undersides (soffits, canopy and
+/// deck bottoms, arcade ceilings) and every opaque facet for sections.
+pub(super) struct Placed {
+    pub base: f64,
+    pub roofs: Vec<Face>,
+    pub ceilings: Vec<Face>,
+    pub solid: Vec<Face>,
+}
+
+pub(super) fn placed_faces(p: &Placement, member: &cache::Member) -> Placed {
+    let points: Vec<_> = member.verts.iter().map(|v| p.place(v.p)).collect();
+    let base = points.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+    let mut faces = Vec::new();
+    let mut ceilings = Vec::new();
+    let mut solid = Vec::new();
+    for &(triangle, layer, _) in &member.tris {
+        if layer == LAYER_DECAL {
+            continue;
+        }
+        let face = triangle.map(|i| points[i as usize]);
+        solid.push(face);
+        if face.iter().all(|p| p[2] <= base + 0.3) {
+            continue;
+        }
+        let [a, b, c] = face;
+        let ab: Point = std::array::from_fn(|i| b[i] - a[i]);
+        let ac: Point = std::array::from_fn(|i| c[i] - a[i]);
+        let n = [
+            ab[1] * ac[2] - ab[2] * ac[1],
+            ab[2] * ac[0] - ab[0] * ac[2],
+            ab[0] * ac[1] - ab[1] * ac[0],
+        ];
+        let length = n[0].hypot(n[1]).hypot(n[2]);
+        if length > 1e-7 && n[2] > 0.45 * length {
+            faces.push((face, n[2] * 0.5, n.map(|v| v / length)));
+        } else if length > 1e-7 && n[2] < -0.45 * length {
+            ceilings.push(face);
+        }
+    }
+    let keep = keep_roofs(&faces);
+    let roofs = faces.into_iter().zip(keep).filter_map(|((face, _, _), keep)| keep.then_some(face)).collect();
+    Placed { base, roofs, ceilings, solid }
 }
 
 pub(super) fn building_tile<'a>(
     placements: impl Iterator<Item = &'a Placement>, cache_dir: &Path, bounds: [f64; 4], clip: [f64; 4], strict: bool, terrain: Option<(&Fallback, &[&WaterQuad])>,
+    roads: Option<&super::roads3d::Roads>,
 ) -> Result<(Vec<u8>, usize, usize, Vec<String>)> {
     let mut vertices = Vec::new();
     let (mut roofs, mut walls) = (0, 0);
@@ -370,53 +454,24 @@ pub(super) fn building_tile<'a>(
             skipped.push(p.member.clone());
             continue;
         }
-        let member = mesh.members.iter().find(|m| m.name == p.member)
-            .or_else(|| (mesh.members.len() == 1).then(|| &mesh.members[0]));
-        let Some(member) = member else {
+        let Some(member) = placed_member(&mesh, p) else {
             if strict {
                 return Err(invalid(format!("Missing roof member {} ({})", p.member, p.resource)).into());
             }
             skipped.push(p.member.clone());
             continue;
         };
-        let points: Vec<_> = member.verts.iter().map(|v| p.place(v.p)).collect();
-        let base = points.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
-        let mut faces = Vec::new();
-        for &(triangle, layer, _) in &member.tris {
-            if layer == LAYER_DECAL {
-                continue;
-            }
-            let face = triangle.map(|i| points[i as usize]);
-            if face.iter().all(|p| p[2] <= base + 0.3) {
-                continue;
-            }
-            let [a, b, c] = face;
-            let ab: Point = std::array::from_fn(|i| b[i] - a[i]);
-            let ac: Point = std::array::from_fn(|i| c[i] - a[i]);
-            let n = [
-                ab[1] * ac[2] - ab[2] * ac[1],
-                ab[2] * ac[0] - ab[0] * ac[2],
-                ab[0] * ac[1] - ab[1] * ac[0],
-            ];
-            let length = n[0].hypot(n[1]).hypot(n[2]);
-            if length > 1e-7 && n[2] > 0.45 * length {
-                faces.push((face, n[2] * 0.5, n.map(|v| v / length)));
-            }
-        }
-        let keep = keep_roofs(&faces);
+        let Placed { base, roofs: faces, ceilings, solid } = placed_faces(p, member);
         if let Some((fallback, water)) = terrain {
-            let retained = faces.iter().zip(keep).filter_map(|(&(face, _, _), keep)| keep.then_some(face));
-            let [r, w] = super::proxy3d::build(retained, base, p.position, fallback, water, &mut vertices, bounds, clip,
-                super::world3d::transport_deck(p));
+            let lanes = roads.and_then(|roads| super::proxy3d::Lanes::new(roads, &solid));
+            let [r, w] = super::proxy3d::build(faces.into_iter(), &ceilings, &solid, base, p.position, fallback, water, &mut vertices, bounds, clip,
+                super::world3d::transport_deck(p), lanes.as_ref());
             roofs += r;
             walls += w;
             continue;
         }
         let mut boundary = HashMap::new();
-        for ((face, _, _), keep) in faces.iter().zip(keep) {
-            if !keep {
-                continue;
-            }
+        for face in &faces {
             roofs += append_face(&mut vertices, *face, [white; 3], bounds, clip);
             for (key, a, b) in edges(*face) {
                 let edge = boundary.entry(key).or_insert((0, a, b));

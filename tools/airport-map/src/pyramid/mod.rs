@@ -1,6 +1,7 @@
 //! Island-wide tiled map pyramid: ingest (sixng batches -> compact mesh
 //! cache), placement binning, per-tile rendering and mip building.
 
+mod audit3d;
 pub mod build;
 pub mod cache;
 pub mod glbx;

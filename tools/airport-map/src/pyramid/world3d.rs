@@ -267,9 +267,9 @@ pub fn render_island(regions: &[[f64; 4]]) -> Result<()> {
                     job.blocks.iter().copied().partition(|p| transport_deck(p));
                 let terrain = Some((&fallback, quads.as_slice()));
                 let (mesh, roofs, walls, mut skipped) =
-                    building_tile(structures.into_iter(), cache_dir, b, BOUNDS, false, terrain)?;
+                    building_tile(structures.into_iter(), cache_dir, b, BOUNDS, false, terrain, Some(&roads))?;
                 let (deck_mesh, deck_roofs, deck_walls, deck_skipped) =
-                    building_tile(decks.into_iter(), cache_dir, b, BOUNDS, false, terrain)?;
+                    building_tile(decks.into_iter(), cache_dir, b, BOUNDS, false, terrain, Some(&roads))?;
                 skipped.extend(deck_skipped);
                 let deck_file = format!("{name}.decks");
                 if !deck_mesh.is_empty() {
