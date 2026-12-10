@@ -42,6 +42,10 @@ pub(super) enum Kind {
     Mangrove,
     /// Bushes, bamboo, dracaena, yucca and other low growth.
     Scrub,
+    /// Fire hydrants.
+    Hydrant,
+    /// Beach debris lying on the sand: driftwood and fallen dead royal palms.
+    Debris,
 }
 
 impl Kind {
@@ -80,6 +84,16 @@ const NOT_A_PLANT: [&str; 11] = ["_stump", "_log", "_branch", "_support", "_root
 /// Climbers hang on walls and fences; they are not free-standing growth.
 const CLIMBERS: [&str; 8] = ["ivy", "kudzu", "vine", "topedge", "_top_", "_att_", "_wall", "_hang"];
 
+/// Tall grasses and reeds: drawn as low scrub once they stand this tall
+/// (archetype reach, metres); shorter grass reads as ground.
+pub(super) const GRASS_MIN_REACH: f64 = 0.75;
+const TALL_GRASS: [&str; 7] = ["veg_grass_tall", "veg_tallgrass", "veg_grass_pampas", "veg_pampas", "veg_reed",
+    "veg_sawgrass", "veg_grass_saw"];
+
+fn tall_grass(name: &str) -> bool {
+    TALL_GRASS.iter().any(|prefix| name.starts_with(prefix))
+}
+
 fn has(name: &str, parts: &[&str]) -> bool {
     parts.iter().any(|part| name.contains(part))
 }
@@ -91,6 +105,9 @@ pub(super) fn variant(name: &str) -> Option<Kind> {
 /// Vegetation category and species byte from an archetype name.
 pub(super) fn plant(name: &str) -> Option<(Kind, u8)> {
     use species::*;
+    if tall_grass(name) {
+        return (!has(name, &NOT_A_PLANT)).then_some((Kind::Scrub, SCRUB_BUSH));
+    }
     if let Some(rest) = name.strip_prefix("veg_bush_").or_else(|| name.strip_prefix("veg_shrub_"))
         .or_else(|| name.strip_prefix("veg_hedge_"))
     {
@@ -140,6 +157,18 @@ pub(super) fn plant(name: &str) -> Option<(Kind, u8)> {
 }
 
 fn prop(name: &str) -> Option<Kind> {
+    if name.contains("driftwood")
+        || (name.contains("palm_royal") || name.contains("royal_palm")) && has(name, &["_dead", "_fallen"])
+    {
+        return (!has(name, &["_dtl", "_decal", "_int_"])).then_some(Kind::Debris);
+    }
+    if name.contains("hydrant") && !has(name, &["_int_", "_dtl", "_decal", "_cap_", "_water"]) {
+        return Some(Kind::Hydrant);
+    }
+    // Potted plants: the planter stand-in (pot and a leafy crown).
+    if name.starts_with("veg_pot_") && !has(name, &NOT_A_PLANT) {
+        return Some(Kind::Planter);
+    }
     if name.starts_with("prop_am_bench_") && !name.contains("_int_") && !name.contains("_wait_") {
         return Some(Kind::Bench);
     }
@@ -237,6 +266,9 @@ impl Instance {
             Kind::Lifeguard => ((reach * 1.26).clamp(5.3, 8.4), 4.5),
             Kind::Planter => ((reach * 1.24).clamp(0.6, 2.0), (reach * 1.65).clamp(0.8, 2.55)),
             Kind::Signal => ((reach * 1.44).clamp(2.3, 10.0), (reach * 1.3).clamp(3.7, 7.5)),
+            Kind::Hydrant => (0.42, (reach * 1.4).clamp(0.6, 1.0)),
+            // Length along the yaw from the bounding radius, a trunk's girth high.
+            Kind::Debris => ((reach * 1.9).clamp(1.0, 14.0), (reach * 0.06).clamp(0.2, 0.55)),
             _ => (1.0, 1.0),
         };
         Self { pos, kind, species, width: (width * scale[0].abs().clamp(0.35, 2.1)) as f32,
@@ -273,7 +305,8 @@ pub(super) fn load(ordinary: &[Placement]) -> Result<Tiles> {
             Kind::Pylon | Kind::Lifeguard => 4.0,
             Kind::Bollard => 1.8,
             Kind::Cabinet | Kind::RoadSign | Kind::StopSign | Kind::Parasol | Kind::Container
-                | Kind::Signal | Kind::Planter => 2.3,
+                | Kind::Signal | Kind::Planter | Kind::Hydrant => 2.3,
+            Kind::Debris => 2.0,
         };
         if !seen.insert((instance.kind, (x / spacing).round() as i32, (y / spacing).round() as i32, (z / 2.0).round() as i32)) {
             return;
@@ -281,9 +314,11 @@ pub(super) fn load(ordinary: &[Placement]) -> Result<Tiles> {
         let tile = grid::tiles_touching([x,y,x,y]).next().expect("position inside map bounds");
         tiles.entry(tile).or_default().push(instance);
     };
+    let mut census = Census::default();
     for p in ordinary {
+        census.note(&p.member, p.reach);
         if let Some(kind) = variant(&p.member) {
-            if kind == Kind::Container && p.reach < 2.4 {
+            if kind == Kind::Container && p.reach < 2.4 || tall_grass(&p.member) && p.reach < GRASS_MIN_REACH {
                 continue;
             }
             insert(Instance::new(&p.member, kind, p.position, p.rotation, [p.scale_xy,p.scale_z], p.reach));
@@ -306,10 +341,11 @@ pub(super) fn load(ordinary: &[Placement]) -> Result<Tiles> {
         if row.kind != "prop" {
             continue;
         }
-        let Some(kind) = variant(&name) else { continue };
         let reach = row.archetype.as_deref().and_then(|hex| u32::from_str_radix(hex, 16).ok())
             .and_then(|hash| reaches.get(&hash.to_string()).copied()).unwrap_or(2.0);
-        if kind == Kind::Container && reach < 2.4 {
+        census.note(&name, reach);
+        let Some(kind) = variant(&name) else { continue };
+        if kind == Kind::Container && reach < 2.4 || tall_grass(&name) && reach < GRASS_MIN_REACH {
             continue;
         }
         let end = row.first.checked_add(row.count).and_then(|n| n.checked_mul(STRIDE));
@@ -323,7 +359,38 @@ pub(super) fn load(ordinary: &[Placement]) -> Result<Tiles> {
         }
     }
     println!("map3d: {} distinct scenery placements in {} tiles", seen.len(), tiles.len());
+    census.print();
     Ok(tiles)
+}
+
+/// Vegetation and street-furniture names the scenery does not draw, counted
+/// by family, so the next stand-ins can be chosen from real numbers.
+#[derive(Default)]
+struct Census {
+    families: HashMap<String, (usize, f64)>,
+}
+
+impl Census {
+    fn note(&mut self, name: &str, reach: f64) {
+        let watched = name.starts_with("veg_") || has(name, &["hydrant", "driftwood"]);
+        if !watched || variant(name).is_some() {
+            return;
+        }
+        let family = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '_').to_owned();
+        let entry = self.families.entry(family).or_insert((0, 0.0));
+        entry.0 += 1;
+        entry.1 = entry.1.max(reach);
+    }
+
+    fn print(&self) {
+        let mut rows: Vec<_> = self.families.iter().collect();
+        rows.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(a.0.cmp(b.0)));
+        let total: usize = rows.iter().map(|r| r.1.0).sum();
+        println!("map3d scenery census: {total} vegetation/hydrant/driftwood placements not drawn, {} families", rows.len());
+        for (family, (count, reach)) in rows.into_iter().take(60) {
+            println!("  not drawn {count:>7} {family} (reach up to {reach:.2} m)");
+        }
+    }
 }
 
 /// True when a plant's crown disc (plus margin) reaches a lane's shoulder
@@ -482,6 +549,20 @@ mod tests {
         assert_eq!(Kind::Signal as u32, 14);
         assert_eq!(Kind::Mangrove as u32, 15);
         assert_eq!(Kind::Scrub as u32, 16);
+        assert_eq!(Kind::Hydrant as u32, 17);
+        assert_eq!(Kind::Debris as u32, 18);
+    }
+
+    #[test]
+    fn pots_debris_grass_and_hydrants_get_stand_ins() {
+        assert_eq!(variant("veg_pot_palm_02"), Some(Kind::Planter));
+        assert_eq!(variant("prop_beach_driftwood_03"), Some(Kind::Debris));
+        assert_eq!(variant("veg_tree_palm_royal_dead_01"), Some(Kind::Debris));
+        assert_eq!(variant("prop_am_fire_hydrant_01"), Some(Kind::Hydrant));
+        assert_eq!(plant("veg_grass_tall_01"), Some((Kind::Scrub, species::SCRUB_BUSH)));
+        // A dead pine or a stump is still not drawn.
+        assert_eq!(variant("veg_tree_pine_dead_01"), None);
+        assert_eq!(variant("veg_tree_stump_med_03"), None);
     }
 
     #[test]

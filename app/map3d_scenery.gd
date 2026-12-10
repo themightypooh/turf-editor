@@ -6,9 +6,12 @@ extends RefCounted
 const Foliage := preload("res://app/map3d_foliage.gd")
 const STRIDE := 28
 ## Placement kinds the tile format knows; the low byte of each kind word.
-const TYPES := 17
-## Prop mesh slots; vegetation forms follow them.
-const PROPS := 15
+const TYPES := 19
+## Prop mesh slots (see prop_slot); vegetation forms follow them.
+const PROPS := 17
+## Kinds appended after the two vegetation kinds (15 coastal thicket, 16 scrub).
+const KIND_HYDRANT := 17
+const KIND_DEBRIS := 18
 const SLOTS := PROPS + Foliage.FORMS
 const FOLIAGE_META := "foliage_form"
 const BARK := Color("#625c4c")
@@ -17,6 +20,8 @@ const FIR := Color("#55775b")
 const PALM := Color("#789459")
 const METAL := Color("#7d8b8b")
 const WOOD := Color("#9b8061")
+const HYDRANT := Color("#a4604f")
+const DRIFTWOOD := Color("#a59c8a")
 
 ## Level cross-fade from the island quadtree, the same dither as its
 ## buildings and ground (map3d_blocks.gdshader): positive draws the arriving
@@ -82,6 +87,15 @@ func prepare() -> void:
 ## The buffer is built on the streaming worker. MultiMesh expects three
 ## rows of a 3x4 transform, followed by the instance's RGBA multiplier for
 ## props, or the species tint (custom data) for vegetation.
+## Mesh slot of a prop kind; -1 for the vegetation kinds, which draw forms.
+static func prop_slot(kind: int) -> int:
+	if kind < 15:
+		return kind
+	if kind == KIND_HYDRANT or kind == KIND_DEBRIS:
+		return kind - 2
+	return -1
+
+
 static func decode(raw: PackedByteArray) -> Array:
 	var groups := []
 	var surplus := []
@@ -102,7 +116,9 @@ static func decode(raw: PackedByteArray) -> Array:
 		var yaw := raw.decode_float(at + 20)
 		var transform := Basis(Vector3.UP, yaw).scaled(Vector3(width, height, width))
 		var plant := Foliage.form(kind, species)
-		var slot := kind if plant < 0 else PROPS + plant
+		var slot := prop_slot(kind) if plant < 0 else PROPS + plant
+		if slot < 0:
+			continue
 		var color := Color.WHITE
 		if plant >= 0:
 			color = Foliage.tint(kind, species, pos)
@@ -245,11 +261,11 @@ func _build_meshes() -> void:
 	var material := _shader_material(PROP_SHADER)
 	_lamp = _shader_material(LAMP_SHADER)
 	set_night(_night)
-	for kind in PROPS:
+	for slot in PROPS:
 		var mesh := SurfaceTool.new()
 		mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
-		mesh.set_material(_lamp if kind == 4 else material)
-		match kind:
+		mesh.set_material(_lamp if slot == 4 else material)
+		match slot:
 			0: _palm(mesh)
 			1: _broadleaf(mesh)
 			2: _conifer(mesh)
@@ -265,6 +281,8 @@ func _build_meshes() -> void:
 			12: _lifeguard(mesh)
 			13: _planter(mesh)
 			14: _signal(mesh)
+			15: _hydrant(mesh)
+			16: _debris(mesh)
 		mesh.generate_normals()
 		mesh.index()
 		_meshes.append(mesh.commit())
@@ -453,6 +471,25 @@ static func _lifeguard(mesh: SurfaceTool) -> void:
 static func _planter(mesh: SurfaceTool) -> void:
 	_beam(mesh, Vector3.ZERO, Vector3(0.0, 0.33, 0.0), 0.29, Color("#b08d77"), 1.30)
 	_crown(mesh, Vector3(0.0, 0.65, 0.0), Vector3(0.86, 0.62, 0.81), LEAF)
+
+
+static func _hydrant(mesh: SurfaceTool) -> void:
+	_beam(mesh, Vector3.ZERO, Vector3(0.0, 0.78, 0.0), 0.32, HYDRANT, 0.92)
+	_beam(mesh, Vector3(0.0, 0.78, 0.0), Vector3(0.0, 0.96, 0.0), 0.30, HYDRANT.darkened(0.12), 0.45)
+	_beam(mesh, Vector3(-0.5, 0.55, 0.0), Vector3(0.5, 0.55, 0.0), 0.12, METAL)
+
+
+## A log lying along x: driftwood or a fallen palm trunk. Its length is the
+## record's width and its girth the record's height; it is thin across.
+static func _debris(mesh: SurfaceTool) -> void:
+	var trunk := CylinderMesh.new()
+	trunk.radial_segments = 6
+	trunk.rings = 0
+	trunk.height = 1.0
+	trunk.top_radius = 0.42
+	trunk.bottom_radius = 0.5
+	var lying := Basis(Vector3(0.0, -1.0, 0.0), Vector3(1.0, 0.0, 0.0), Vector3(0.0, 0.0, 0.04))
+	_piece(mesh, trunk, Transform3D(lying, Vector3(0.0, 0.5, 0.0)), DRIFTWOOD)
 
 
 static func _signal(mesh: SurfaceTool) -> void:
