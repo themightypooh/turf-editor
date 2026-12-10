@@ -1,5 +1,5 @@
-## TURF bare editor: the 3D view of the room or area with its camera controls, one obvious
-## Asset Browser button, and two hotkeys (Ctrl+S save, Ctrl+Q quit). Nothing else is built here.
+## TURF bare editor: the 3D view of the room or area with its camera controls, the Asset Browser
+## drawer along the bottom (as it was before the strip), and two hotkeys (Ctrl+S save, Ctrl+Q quit).
 ##
 ## The full editor UI this replaced (header, Outliner, toolbars, Inspector, menus, dialogs, status bar,
 ## help, command palette...) is parked, not deleted: res://app/parked_ui/ (README.md there says how to
@@ -18,13 +18,14 @@ static var pending_toast := {}
 static var pending_mode := ""
 static var pending_floor := -1
 
-## Low vision: the one button on screen is big, bold and high contrast (near-black on bright yellow).
-const ASSET_BUTTON_FONT := 22
-const ASSET_BUTTON_BG := Color("ffd43b")
-const ASSET_BUTTON_BG_HOVER := Color("ffe066")
-const ASSET_BUTTON_TEXT := Color("0b0c10")
-const DRAWER_SHARE := 0.42        # the open Asset Browser takes this much of the window height
-const DRAWER_MIN_H := 260.0
+## The Asset Browser drawer, as before the strip: a bar always along the bottom ("Browse assets"),
+## click it and the grid slides up; drag the strip above it to resize; the height is remembered.
+## Low vision: the bar's text is bigger than the old 12 px.
+const DRAWER_BAR_FONT := 20
+const DRAWER_SHARE := 0.4         # first open, before any resize: this much of the workspace
+const DRAWER_MIN_H := 240.0
+const DRAWER_MAX_H := 520.0
+const CFG_PATH := "user://turf_ui.cfg"   # same file and key the old editor used
 
 var doc: RoomDoc
 var ed: Editor
@@ -37,9 +38,15 @@ var plan = null
 var ext_panel = null
 var mode_name := "props"
 
-var asset_button: Button
+var workspace: VBoxContainer       # the 3D view over the drawer handle over the drawer
+var view_box: Control
+var asset_button: Button           # the bar's "Browse assets" toggle
 var asset_drawer: PanelContainer
+var drawer_handle: Control
 var drawer_open := false
+var _drawer_h := DRAWER_MIN_H
+var _drawer_resized := false       # the user has dragged the handle
+var _dragging_drawer := false
 var _drawer_header: HBoxContainer
 var _ask_dlg: ConfirmationDialog
 var _ask_lbl: Label
@@ -137,53 +144,25 @@ func _build_shell() -> void:
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bg)
 
+	workspace = VBoxContainer.new()
+	workspace.name = "Workspace"
+	workspace.add_theme_constant_override("separation", 0)
+	workspace.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(workspace)
+
+	view_box = Control.new()
+	view_box.name = "ViewBox"
+	view_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	view_box.clip_contents = true
+	workspace.add_child(view_box)
 	view3d = View3D.new()
 	view3d.name = "View3D"
 	view3d.bare = true
 	view3d.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(view3d)
+	view_box.add_child(view3d)
 
-	# The Asset Browser: docked along the bottom, hidden until the button opens it.
-	asset_drawer = PanelContainer.new()
-	asset_drawer.name = "AssetBrowser"
-	var sb := UITheme.box(UITheme.BG1, Color.TRANSPARENT, 0, Vector4(0, 0, 0, 0))
-	sb.border_color = ASSET_BUTTON_BG
-	sb.border_width_top = 3
-	asset_drawer.add_theme_stylebox_override("panel", sb)
-	asset_drawer.anchor_left = 0.0
-	asset_drawer.anchor_right = 1.0
-	asset_drawer.anchor_top = 1.0
-	asset_drawer.anchor_bottom = 1.0
-	asset_drawer.visible = false
-	var column := UITheme.col(0)
-	column.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	asset_drawer.add_child(column)
-	_drawer_header = UITheme.row(8)
-	column.add_child(UITheme.margin(_drawer_header, 12, 8, 12, 4))
-	library = LibraryPanel.new()
-	library.name = "Library"
-	library.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	column.add_child(library)
-	add_child(asset_drawer)
-
-	# The one obvious way in: a big yellow button in the top-left corner of the view.
-	asset_button = Button.new()
-	asset_button.name = "AssetBrowserButton"
-	asset_button.focus_mode = Control.FOCUS_NONE
-	asset_button.tooltip_text = "Open or close the Asset Browser"
-	asset_button.add_theme_font_override("font", UITheme.font(800))
-	asset_button.add_theme_font_size_override("font_size", ASSET_BUTTON_FONT)
-	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
-		asset_button.add_theme_color_override(state, ASSET_BUTTON_TEXT)
-	asset_button.add_theme_stylebox_override("normal", _button_box(ASSET_BUTTON_BG))
-	asset_button.add_theme_stylebox_override("hover", _button_box(ASSET_BUTTON_BG_HOVER))
-	asset_button.add_theme_stylebox_override("pressed", _button_box(ASSET_BUTTON_BG.darkened(0.12)))
-	asset_button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	asset_button.add_theme_constant_override("h_separation", 12)
-	asset_button.position = Vector2(16, 16)
-	asset_button.pressed.connect(toggle_asset_browser)
-	add_child(asset_button)
-	_sync_asset_button()
+	workspace.add_child(_build_drawer_handle())
+	workspace.add_child(_build_asset_drawer())
 
 	# The Asset Browser's own prompts (naming a saved set, an imported .glb) still need a text box.
 	_ask_dlg = ConfirmationDialog.new()
@@ -208,19 +187,78 @@ func _build_shell() -> void:
 	add_child(_ask_dlg)
 
 
-static func _button_box(c: Color) -> StyleBoxFlat:
-	var b := StyleBoxFlat.new()
-	b.bg_color = c
-	b.set_corner_radius_all(10)
-	b.content_margin_left = 22
-	b.content_margin_right = 22
-	b.content_margin_top = 12
-	b.content_margin_bottom = 12
-	b.border_color = ASSET_BUTTON_TEXT
-	b.set_border_width_all(2)
-	b.shadow_color = Color(0, 0, 0, 0.55)
-	b.shadow_size = 6
-	return b
+## The drawer: a header bar (toggle + the library's own controls) over the asset grid.
+func _build_asset_drawer() -> Control:
+	asset_drawer = PanelContainer.new()
+	asset_drawer.name = "AssetBrowser"
+	var sb := UITheme.box(UITheme.BG1, Color.TRANSPARENT, 0, Vector4(0, 0, 0, 0))
+	sb.border_color = UITheme.BORDER
+	sb.border_width_top = 1
+	asset_drawer.add_theme_stylebox_override("panel", sb)
+	var column := UITheme.col(0)
+	column.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	asset_drawer.add_child(column)
+
+	asset_button = UITheme.button("Browse assets", "Primary", "Show or hide the Asset Browser\nCtrl+scroll over the grid resizes the tiles")
+	asset_button.name = "AssetBrowserButton"
+	asset_button.toggle_mode = true
+	asset_button.button_pressed = false
+	asset_button.focus_mode = Control.FOCUS_NONE
+	asset_button.add_theme_font_size_override("font_size", DRAWER_BAR_FONT)
+	asset_button.add_theme_color_override("font_pressed_color", UITheme.ACCENT_HOVER)
+	asset_button.add_theme_color_override("font_hover_pressed_color", UITheme.ACCENT_HOVER)
+	asset_button.toggled.connect(func(on: bool): set_asset_browser(on))
+	var header := UITheme.row(8)
+	header.add_child(asset_button)
+	header.add_child(UITheme.spacer())
+	_drawer_header = UITheme.row(6)
+	header.add_child(_drawer_header)
+	column.add_child(UITheme.margin(header, 10, 4, 12, 4))
+
+	library = LibraryPanel.new()
+	library.name = "Library"
+	library.visible = false
+	# The library must take the drawer's height, or it opens at its minimum size.
+	library.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_child(library)
+	return asset_drawer
+
+
+## Grab strip above the drawer: drag to resize the Asset Browser (the height is remembered).
+func _build_drawer_handle() -> Control:
+	drawer_handle = Control.new()
+	drawer_handle.name = "DrawerHandle"
+	drawer_handle.custom_minimum_size.y = 10
+	drawer_handle.mouse_default_cursor_shape = Control.CURSOR_VSIZE
+	drawer_handle.visible = false
+	drawer_handle.draw.connect(func():
+		var w := drawer_handle.size.x
+		var y := drawer_handle.size.y * 0.5
+		drawer_handle.draw_line(Vector2(w * 0.5 - 24, y), Vector2(w * 0.5 + 24, y), UITheme.TEXT2, 3.0, true))
+	drawer_handle.gui_input.connect(func(event: InputEvent):
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			_dragging_drawer = event.pressed
+			if not event.pressed and _drawer_resized:
+				_cfg_set("drawer", "height", _drawer_h)
+		elif event is InputEventMouseMotion and _dragging_drawer:
+			_drawer_resized = true
+			_drawer_h = clampf(_drawer_h - event.relative.y, DRAWER_MIN_H, DRAWER_MAX_H)
+			_apply_drawer_state())
+	return drawer_handle
+
+
+func _cfg_get(section: String, key: String, def: Variant) -> Variant:
+	var c := ConfigFile.new()
+	if c.load(CFG_PATH) != OK:
+		return def
+	return c.get_value(section, key, def)
+
+
+func _cfg_set(section: String, key: String, v: Variant) -> void:
+	var c := ConfigFile.new()
+	c.load(CFG_PATH)
+	c.set_value(section, key, v)
+	c.save(CFG_PATH)
 
 
 func _finish_asset_drawer() -> void:
@@ -230,7 +268,7 @@ func _finish_asset_drawer() -> void:
 	call_deferred("_apply_drawer_state")
 
 
-# ================================================================ Asset Browser: one button opens / closes it
+# ================================================================ Asset Browser: the bottom drawer opens / closes
 func toggle_asset_browser() -> void:
 	set_asset_browser(not drawer_open)
 
@@ -241,7 +279,7 @@ func set_asset_browser(on: bool) -> void:
 
 
 func is_asset_browser_open() -> bool:
-	return drawer_open and asset_drawer != null and asset_drawer.visible
+	return drawer_open and library != null and library.visible
 
 
 ## The Asset Browser's own calls into the editor (its insides are unchanged):
@@ -301,24 +339,19 @@ func ask_text(prompt: String, default_val: String, cb: Callable) -> void:
 
 
 func _apply_drawer_state() -> void:
-	if asset_drawer == null or library == null:
+	if workspace == null or library == null or asset_drawer == null:
 		return
-	asset_drawer.visible = drawer_open
 	library.visible = drawer_open
-	var h := maxf(DRAWER_MIN_H, size.y * DRAWER_SHARE)
-	asset_drawer.offset_left = 0.0
-	asset_drawer.offset_right = 0.0
-	asset_drawer.offset_top = -h
-	asset_drawer.offset_bottom = 0.0
-	_sync_asset_button()
-
-
-func _sync_asset_button() -> void:
-	if asset_button == null:
-		return
-	asset_button.text = "Close Asset Browser" if drawer_open else "Asset Browser"
-	asset_button.icon = Icons.tex("x" if drawer_open else "library", 28, ASSET_BUTTON_TEXT)
-	asset_button.reset_size()
+	drawer_handle.visible = drawer_open
+	asset_button.set_pressed_no_signal(drawer_open)
+	asset_button.text = "Asset Browser" if drawer_open else "Browse assets"
+	asset_button.theme_type_variation = &"Small" if drawer_open else &"Primary"
+	asset_button.icon = Icons.tex("chevron-down" if drawer_open else "chevron-right", 18, UITheme.TEXT2)
+	# First open (no drag yet): the remembered height, or ~40% of the workspace.
+	if drawer_open and not _drawer_resized and workspace.size.y > 40.0:
+		_drawer_h = clampf(float(_cfg_get("drawer", "height", workspace.size.y * DRAWER_SHARE)), DRAWER_MIN_H, DRAWER_MAX_H)
+	# Closed collapses to the bar's own height.
+	asset_drawer.custom_minimum_size.y = _drawer_h if drawer_open else 0.0
 
 
 ## Every saved Asset Browser preview, decoded while the editor opens (ThumbCache.preload_all). Unchanged.

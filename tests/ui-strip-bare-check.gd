@@ -88,11 +88,9 @@ func wait_models(ui, seconds: float) -> void:
 	await frames(10)
 
 
-## Every visible Control / Window that is not the 3D view, the Asset Browser button or the (open) Asset Browser.
+## Every visible Control / Window that is not the 3D view or the Asset Browser drawer (its bar, handle and grid).
 func stray_ui(main: Control, ui) -> Array:
-	var allowed_roots: Array = [ui.view3d, ui.asset_button]
-	if ui.is_asset_browser_open():
-		allowed_roots.append(ui.asset_drawer)
+	var allowed_roots: Array = [ui.view3d, ui.asset_drawer, ui.drawer_handle]
 	var bad := []
 	var stack: Array = [root]
 	while not stack.is_empty():
@@ -106,7 +104,7 @@ func stray_ui(main: Control, ui) -> Array:
 		if n is Window and n != root and (n as Window).visible:
 			bad.append("Window " + str(n.get_path()))
 		if n is Control and (n as Control).is_visible_in_tree():
-			var plain: bool = n == main or n == ui or (n is ColorRect and n.get_parent() == ui)
+			var plain: bool = n == main or n == ui or n == ui.workspace or n == ui.view_box or (n is ColorRect and n.get_parent() == ui)
 			if not plain:
 				bad.append("%s (%s)" % [str(n.get_path()), n.get_class()])
 				continue
@@ -208,7 +206,7 @@ func phase_bare() -> void:
 	check(ui.ed.mode == "3d" and ui.view3d.is_visible_in_tree(), "3D view is showing")
 	var stray := stray_ui(main, ui)
 	facts["stray_ui_closed"] = stray
-	check(stray.is_empty(), "bare: nothing visible but the 3D view and the Asset Browser button (strays: %s)" % str(stray))
+	check(stray.is_empty(), "bare: nothing visible but the 3D view and the Asset Browser drawer bar (strays: %s)" % str(stray))
 	var vp_rect := Rect2(Vector2.ZERO, root.get_visible_rect().size)
 	var br: Rect2 = ui.asset_button.get_global_rect()
 	facts["asset_button"] = {"text": ui.asset_button.text, "rect": [br.position.x, br.position.y, br.size.x, br.size.y],
@@ -217,6 +215,8 @@ func phase_bare() -> void:
 		"Asset Browser button is on screen and big (%dx%d px at %d,%d)" % [br.size.x, br.size.y, br.position.x, br.position.y])
 	check(ui.asset_button.get_theme_font_size("font_size") >= 20, "Asset Browser button text is %d px" % ui.asset_button.get_theme_font_size("font_size"))
 	check(not ui.is_asset_browser_open(), "Asset Browser starts closed")
+	var bar: Rect2 = ui.asset_drawer.get_global_rect()
+	check(bar.end.y >= vp_rect.end.y - 1.0 and bar.size.x >= vp_rect.size.x - 1.0, "the drawer bar runs along the bottom of the window (%s)" % str(bar))
 	await shot("bare_room.png")
 
 	# ---- camera: wheel zoom, middle-drag orbit, shift+middle-drag pan, all through real input events
@@ -245,7 +245,7 @@ func phase_bare() -> void:
 	# ---- Asset Browser: one click on the button opens it, a second closes it
 	await click(ui.asset_button.get_global_rect().get_center())
 	await frames(20)
-	check(ui.is_asset_browser_open() and ui.library.is_visible_in_tree(), "one click on the button opened the Asset Browser")
+	check(ui.is_asset_browser_open() and ui.library.is_visible_in_tree(), "one click on the bar opened the Asset Browser")
 	var grid_count: int = ui.library._grid.item_count
 	facts["asset_browser_items"] = grid_count
 	check(grid_count > 0, "Asset Browser lists %d assets" % grid_count)
@@ -253,10 +253,22 @@ func phase_bare() -> void:
 	var stray_open := stray_ui(main, ui)
 	check(stray_open.is_empty(), "with it open, nothing else appeared (strays: %s)" % str(stray_open))
 	await create_timer(1.5).timeout   # let thumbnails land
+	check(ui.drawer_handle.is_visible_in_tree(), "the resize handle shows above the open drawer")
+	var h0: float = ui.asset_drawer.size.y
+	var hc: Vector2 = ui.drawer_handle.get_global_rect().get_center()
+	await mouse_move(hc, Vector2.ZERO, 0)   # hover first, as a real mouse would
+	await mouse_button(hc, MOUSE_BUTTON_LEFT, true, MOUSE_BUTTON_MASK_LEFT)
+	for k in 6:
+		hc += Vector2(0, -10)
+		await mouse_move(hc, Vector2(0, -10), MOUSE_BUTTON_MASK_LEFT)
+	await mouse_button(hc, MOUSE_BUTTON_LEFT, false)
+	await frames(6)
+	facts["drawer_drag"] = [h0, ui.asset_drawer.size.y]
+	check(ui.asset_drawer.size.y > h0 + 20.0, "dragging the handle up makes the drawer taller (%d -> %d px)" % [h0, ui.asset_drawer.size.y])
 	await shot("asset_browser_open.png")
 	await click(ui.asset_button.get_global_rect().get_center())
 	await frames(10)
-	check(not ui.is_asset_browser_open(), "the same button closes it again (back to the bare view)")
+	check(not ui.is_asset_browser_open(), "the same bar closes it again (back to the bare view)")
 
 	# ---- nothing in the room folder changed (well past the 0.3 s autosave debounce)
 	await create_timer(2.0).timeout
@@ -394,6 +406,6 @@ func phase_map() -> void:
 	await wait_models(ui, 120.0)
 	await create_timer(1.0).timeout
 	var stray := stray_ui(main, ui)
-	check(stray.is_empty(), "the area opens bare: only the 3D view and the Asset Browser button (strays: %s)" % str(stray))
+	check(stray.is_empty(), "the area opens bare: only the 3D view and the Asset Browser drawer bar (strays: %s)" % str(stray))
 	check(ui.asset_button.is_visible_in_tree(), "Asset Browser button is there")
 	await shot("map_to_area.png")
