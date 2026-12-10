@@ -24,6 +24,8 @@ const MAX_ZOOM := 8.0
 const DETAIL_FOV := 28.0
 const CLOSE_FOV := 17.0
 const PERSPECTIVE_ZOOM := 0.66
+## Zoom range over which sun shadows fade in on the island.
+const SHADOW_ZOOM := Vector2(1.0, 2.0)
 ## Where the island map opens: downtown, close enough to read the streets.
 ## It opens straight there behind the loading cover; the zoomed-out island
 ## is never shown first.
@@ -362,6 +364,8 @@ func _update_camera() -> void:
 		back = Vector3.UP
 		distance = maxf(700.0, _viewport_size.length() / _zoom * 0.6)
 		_environment.ssao_enabled = false
+		if island:
+			_sun.shadow_enabled = false
 	elif island and _zoom >= PERSPECTIVE_ZOOM:
 		_camera.projection = Camera3D.PROJECTION_PERSPECTIVE
 		_camera.fov = _detail_fov(_zoom)
@@ -371,12 +375,17 @@ func _update_camera() -> void:
 		# about distance + 1.5 view heights away at this pitch.
 		_sun.directional_shadow_max_distance = clampf(distance + height * 1.5, 150.0, 2600.0)
 		_environment.ssao_enabled = _zoom >= 3.0
+		# Shadows only once buildings read as buildings, faded in with zoom so
+		# they never switch on or off in one frame.
+		var shade := smoothstep(SHADOW_ZOOM.x, SHADOW_ZOOM.y, _zoom)
+		_sun.shadow_enabled = shade > 0.0
+		_sun.shadow_opacity = 0.92 * shade
 	else:
 		_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 		if island:
 			distance = maxf(distance, _viewport_size.length() / _zoom * 0.6)
 			_environment.ssao_enabled = false
-			_sun.directional_shadow_max_distance = 2600.0
+			_sun.shadow_enabled = false
 	_camera.size = height
 	_camera.far = maxf(1750.0, distance * 2.0)
 	_camera.position = target + back * distance
@@ -521,8 +530,8 @@ func _add_lighting(manifest: Dictionary) -> void:
 	sun.shadow_blur = 1.1 if island else 2.5
 	sun.shadow_opacity = 0.92 if island else 0.72
 	if island:
-		sun.shadow_bias = 0.035
-		sun.shadow_normal_bias = 1.1
+		sun.shadow_bias = 0.02
+		sun.shadow_normal_bias = 0.5
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 		sun.directional_shadow_split_1 = 0.08
 		sun.directional_shadow_split_2 = 0.22
