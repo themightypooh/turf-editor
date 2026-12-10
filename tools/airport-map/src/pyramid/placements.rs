@@ -447,6 +447,7 @@ fn build_table(cache: &Path, min_reach: f64, include_scenery: bool) -> Result<Ta
     let mut placements = Vec::new();
     let mut payload = Vec::new();
     let mut scenery = Vec::new();
+    let mut census = super::scenery3d::Census::default();
     for cell in cells {
         for line in BufReader::new(File::open(&cell)?).lines() {
             let line = line?;
@@ -471,6 +472,9 @@ fn build_table(cache: &Path, min_reach: f64, include_scenery: bool) -> Result<Ta
                 continue;
             };
             let reach = reaches.get(&key).copied().unwrap_or(0.0) * r.scale[0].abs().max(r.scale[1].abs());
+            if include_scenery {
+                census.note(name, reach);
+            }
             let (mut category, mut lod_mask) = classify(name, &r.kind, &r.scope, reach);
             if is_sky_shell(name, r.position[2]) {
                 (category, lod_mask) = (Category::Fakeint, 0);
@@ -601,6 +605,9 @@ fn build_table(cache: &Path, min_reach: f64, include_scenery: bool) -> Result<Ta
         sky_shells.len(),
         sky_shells.iter().map(|(n, (c, z))| format!("{n} x{c} (lowest z {z:.0})")).collect::<Vec<_>>().join(", ")
     );
+    if include_scenery {
+        census.print("placements");
+    }
     println!(
         "placements: reconciliation source={} sum={} payload={} scenery_diverted={}",
         recon.source, recon.sum(), payload.len(), recon.scenery_diverted

@@ -316,7 +316,6 @@ pub(super) fn load(ordinary: &[Placement]) -> Result<Tiles> {
     };
     let mut census = Census::default();
     for p in ordinary {
-        census.note(&p.member, p.reach);
         if let Some(kind) = variant(&p.member) {
             if kind == Kind::Container && p.reach < 2.4 || tall_grass(&p.member) && p.reach < GRASS_MIN_REACH {
                 continue;
@@ -359,19 +358,19 @@ pub(super) fn load(ordinary: &[Placement]) -> Result<Tiles> {
         }
     }
     println!("map3d: {} distinct scenery placements in {} tiles", seen.len(), tiles.len());
-    census.print();
+    census.print("batched props");
     Ok(tiles)
 }
 
 /// Vegetation and street-furniture names the scenery does not draw, counted
 /// by family, so the next stand-ins can be chosen from real numbers.
 #[derive(Default)]
-struct Census {
+pub(super) struct Census {
     families: HashMap<String, (usize, f64)>,
 }
 
 impl Census {
-    fn note(&mut self, name: &str, reach: f64) {
+    pub(super) fn note(&mut self, name: &str, reach: f64) {
         let watched = name.starts_with("veg_") || has(name, &["hydrant", "driftwood"]);
         if !watched || variant(name).is_some() {
             return;
@@ -382,13 +381,13 @@ impl Census {
         entry.1 = entry.1.max(reach);
     }
 
-    fn print(&self) {
+    pub(super) fn print(&self, source: &str) {
         let mut rows: Vec<_> = self.families.iter().collect();
         rows.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(a.0.cmp(b.0)));
         let total: usize = rows.iter().map(|r| r.1.0).sum();
-        println!("map3d scenery census: {total} vegetation/hydrant/driftwood placements not drawn, {} families", rows.len());
+        println!("map3d scenery census ({source}): {total} vegetation/hydrant/driftwood placements not in the scenery (some may be drawn as buildings), {} families", rows.len());
         for (family, (count, reach)) in rows.into_iter().take(60) {
-            println!("  not drawn {count:>7} {family} (reach up to {reach:.2} m)");
+            println!("  not in scenery {count:>7} {family} (reach up to {reach:.2} m)");
         }
     }
 }
