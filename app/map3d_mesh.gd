@@ -57,19 +57,25 @@ static func terrain(heights: PackedFloat32Array, cols: int, rows: int, step: flo
 	return arrays
 
 
-static func blocks(raw: PackedByteArray) -> Array:
+## Triangles [first, first + triangles) of a block mesh; all of them by default.
+static func blocks(raw: PackedByteArray, first := 0, triangles := -1) -> Array:
 	if raw.is_empty() or raw.size() % 48 != 0:
+		return []
+	if triangles < 0:
+		triangles = raw.size() / 48 - first
+	if first < 0 or triangles <= 0 or (first + triangles) * 48 > raw.size():
 		return []
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colours := PackedColorArray()
-	var count := raw.size() / 16
+	var count := triangles * 3
+	var base := first * 48
 	vertices.resize(count)
 	normals.resize(count)
 	colours.resize(count)
 	for i in range(0, count, 3):
 		for j in range(i, i + 3):
-			var at := j * 16
+			var at := base + j * 16
 			vertices[j] = Vector3(raw.decode_float(at), raw.decode_float(at + 8), raw.decode_float(at + 4))
 			colours[j] = Color8(raw[at + 12], raw[at + 13], raw[at + 14], raw[at + 15])
 		var normal := (vertices[i + 2] - vertices[i]).cross(vertices[i + 1] - vertices[i]).normalized()

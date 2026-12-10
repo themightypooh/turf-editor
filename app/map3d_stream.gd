@@ -13,6 +13,8 @@ const TERRAIN_BYTES := 2300000
 ## Measured on the RTX 5060 Ti: 707,863 uploaded block triangles added 48.6 MiB
 ## of video memory (72 B each); decode arrays are freed after upload.
 const BLOCK_BYTES_PER_TRIANGLE := 72
+## Large roof meshes upload in pieces, one per frame, to avoid frame spikes.
+const BLOCK_CHUNK_TRIANGLES := 32768
 const STREAM_ZOOM := 0.7
 const UPDATE_USEC := 65000
 
@@ -79,6 +81,8 @@ var _previous_zoom := 0.0
 var _previous_viewport := Vector2.ZERO
 var _staging_bytes := 0
 var _mask_dirty := false
+## Block meshes still uploading: [xy, holder, remaining chunk arrays, request usec].
+var _pending: Array = []
 ## Budget for terrain reservations plus roof/wall geometry; tests may lower it.
 var resident_budget := RESIDENT_BUDGET
 ## Request-to-visible time of each tile's ground, and of its block geometry.
@@ -230,8 +234,10 @@ func _decode(xy: Vector2i, tile: Dictionary, part: int) -> void:
 	if part & PART_BLOCKS:
 		var block_triangles := int(tile.roof_triangles) + int(tile.wall_triangles)
 		var raw := MeshData.read_packed(_path.path_join(tile.blocks), block_triangles * 48)
-		blocks = MeshData.blocks(raw)
-		valid = valid and (block_triangles == 0 or not blocks.is_empty())
+		if raw.size() == block_triangles * 48:
+			for first in range(0, block_triangles, BLOCK_CHUNK_TRIANGLES):
+				blocks.append(MeshData.blocks(raw, first, mini(BLOCK_CHUNK_TRIANGLES, block_triangles - first)))
+		valid = valid and (block_triangles == 0 or (not blocks.is_empty() and not blocks.any(func(a: Array) -> bool: return a.is_empty())))
 
 	_result_lock.lock()
 	_results.append([xy, part, valid, image, terrain, blocks])
@@ -239,6 +245,8 @@ func _decode(xy: Vector2i, tile: Dictionary, part: int) -> void:
 
 
 func _upload_one() -> void:
+	if _upload_chunk():
+		return
 	_result_lock.lock()
 	var result: Array = [] if _results.is_empty() else _results.pop_front()
 	_result_lock.unlock()
@@ -271,11 +279,35 @@ func _upload_one() -> void:
 	if part & PART_BLOCKS:
 		if not _wanted_blocks.has(xy) or not _loaded.has(xy) or _blocks_loaded.has(xy):
 			return
-		var blocks := MeshData.instance(result[5], _blocks_material)
-		_loaded[xy].add_child(blocks)
-		_blocks_loaded[xy] = blocks
-		if measure_loads:
-			block_latency_usec.append(elapsed)
+		var holder := Node3D.new()
+		_loaded[xy].add_child(holder)
+		_blocks_loaded[xy] = holder
+		_pending.append([xy, holder, result[5], int(job[1])])
+
+
+## Adds one piece of a block mesh; true when a frame's upload was spent.
+func _upload_chunk() -> bool:
+	while not _pending.is_empty():
+		var entry: Array = _pending[0]
+		var xy: Vector2i = entry[0]
+		if not is_instance_valid(entry[1]) or _blocks_loaded.get(xy) != entry[1]:
+			_pending.pop_front()
+			continue
+		var chunks: Array = entry[2]
+		entry[1].add_child(MeshData.instance(chunks.pop_front(), _blocks_material))
+		if chunks.is_empty():
+			_pending.pop_front()
+			if measure_loads:
+				block_latency_usec.append(Time.get_ticks_usec() - int(entry[3]))
+		return true
+	return false
+
+
+func _uploading(xy: Vector2i) -> bool:
+	for entry: Array in _pending:
+		if entry[0] == xy:
+			return true
+	return false
 
 
 ## Ground tiles wanted, ground tiles resident, block sets wanted, block sets resident.
@@ -285,7 +317,7 @@ func residency() -> Array:
 		resident += int(_loaded.has(xy))
 	var blocks := 0
 	for xy in _wanted_blocks:
-		blocks += int(_blocks_loaded.has(xy))
+		blocks += int(_blocks_loaded.has(xy) and not _uploading(xy))
 	return [_wanted.size(), resident, _wanted_blocks.size(), blocks]
 
 
