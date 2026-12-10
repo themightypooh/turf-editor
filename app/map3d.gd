@@ -113,7 +113,7 @@ func _process(delta: float) -> void:
 	if changing or view_size != _viewport_size:
 		_update_camera()
 	if _stream != null:
-		_stream.update_view(_center, _zoom, view_size)
+		_stream.update_view(_view_ground(), _zoom, view_size)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -131,6 +131,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			var before := _plane_offset(cursor, _next_zoom)
 			_next_zoom = clampf(_next_zoom * factor, min_zoom, MAX_ZOOM)
 			_next_center += before - _plane_offset(cursor, _next_zoom)
+
+
+## Ground at the screen centre. The camera aims at sea level, so raised
+## terrain shown there lies toward the camera by height / tan(pitch); streaming
+## around the sea-level target left hills at the screen edge on coarse ground.
+func _view_ground() -> Vector2:
+	var toward := Vector2(sin(_heading), cos(_heading)) * sqrt(1.0 - _pitch * _pitch) / _pitch
+	var point := _center
+	for i in 2:
+		point = _center + toward * _stream.ground_height(point)
+	return point
 
 
 func _plane_offset(screen_delta: Vector2, zoom: float) -> Vector2:

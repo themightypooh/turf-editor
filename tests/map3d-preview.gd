@@ -1,5 +1,5 @@
-## Run interactively with --script res://tests/map3d-preview.gd.
-## Capture with --position -6000,-6000 --script res://tests/map3d-preview.gd -- --capture <folder>.
+## Run interactively with --script res://tests/map3d-preview.gd [-- --island].
+## Capture with --position -6000,-6000 --script res://tests/map3d-preview.gd -- --capture <folder> [--island].
 extends SceneTree
 
 const AirportMap := preload("res://app/map3d.gd")
@@ -12,6 +12,31 @@ const SHOTS := [
 	["close", -23.0, 6.0, Vector2(-2565, -508)],
 	["overview", -23.0, 0.85, Vector2.INF],
 ]
+const DOWNTOWN := Vector2(-475.27, -293.47)
+const AIRPORT := Vector2(-2557.449, -558.764)
+const SEASHELL := Vector2(1917.964, 455.931)
+const KALAGA := Vector2(-3347.831, 6783.876)
+const KEY_LENTO := Vector2(-2086.140, -5681.410)
+const ISLAND_SHOTS := [
+	["island-overview", -23.0, 0.043, Vector2.INF],
+	["downtown", -23.0, 2.0, DOWNTOWN],
+	["downtown-close", -23.0, 6.0, DOWNTOWN],
+	["airport", -23.0, 2.0, AIRPORT],
+	["seashell", -23.0, 2.0, SEASHELL],
+	["seashell-67", 67.0, 2.0, SEASHELL],
+	["seashell-close", -23.0, 6.0, Vector2(1850.0, 500.0)],
+	["mount-kalaga", -23.0, 2.0, KALAGA],
+	["key-lento", -23.0, 2.0, KEY_LENTO],
+]
+## Every expected ground tile and block set must arrive within this time.
+const SETTLE_MS := 15000
+
+var _viewport: SubViewport
+var _map
+var _frames: PackedFloat64Array = []
+var _gpu: PackedFloat64Array = []
+var _peak_video := 0.0
+var _peak_static := 0.0
 
 
 func _initialize() -> void:
@@ -22,6 +47,7 @@ func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var capture := args.find("--capture")
 	var map := AirportMap.new()
+	map.island = args.has("--island")
 	if capture < 0:
 		root.add_child(map)
 		if not map.ready_to_view:
@@ -50,6 +76,11 @@ func run() -> void:
 	viewport.add_child(map)
 	if not map.ready_to_view:
 		quit(1)
+		return
+	if map.island:
+		_viewport = viewport
+		_map = map
+		quit(await _capture_island(output))
 		return
 
 	var gpu_samples: PackedFloat64Array = []
@@ -85,3 +116,96 @@ func run() -> void:
 		[map.terrain_triangles, map.roof_triangles, map.wall_triangles,
 		map.terrain_triangles + map.roof_triangles + map.wall_triangles])
 	quit()
+
+
+static func _stats(values: PackedFloat64Array) -> String:
+	if values.is_empty():
+		return "n=0"
+	var sorted := values.duplicate()
+	sorted.sort()
+	return "median %.2f p95 %.2f max %.2f (n=%d)" % [sorted[sorted.size() / 2],
+		sorted[ceili(sorted.size() * 0.95) - 1], sorted[-1], sorted.size()]
+
+
+func _frame() -> void:
+	var before := Time.get_ticks_usec()
+	await RenderingServer.frame_post_draw
+	_frames.append((Time.get_ticks_usec() - before) / 1000.0)
+	var gpu := RenderingServer.viewport_get_measured_render_time_gpu(_viewport.get_viewport_rid())
+	if gpu > 0.0:
+		_gpu.append(gpu)
+	_peak_video = maxf(_peak_video, Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED))
+	_peak_static = maxf(_peak_static, Performance.get_monitor(Performance.MEMORY_STATIC))
+
+
+func _settled() -> bool:
+	var r: Array = _map._stream.residency()
+	return r[0] == r[1] and r[2] == r[3] and _map._stream._jobs.is_empty()
+
+
+## Eased travel through the real camera smoothing, sampling every frame.
+func _travel(heading: float, zoom: float, game_center: Vector2, frames: int) -> void:
+	_map._next_heading = deg_to_rad(heading)
+	_map._next_zoom = zoom
+	_map._next_center = Vector2(game_center.x - _map._origin.x, _map._origin.y - game_center.y)
+	for i in frames:
+		await _frame()
+
+
+func _capture_island(output: String) -> int:
+	RenderingServer.viewport_set_measure_render_time(_viewport.get_viewport_rid(), true)
+	_map._stream.measure_loads = true
+	var failed := false
+	for i in 12:
+		await _frame()
+	if not _map._stream._loaded.is_empty():
+		printerr("Overview loaded detailed tiles before zooming in")
+		failed = true
+	# Zoom from the whole island to Seashell, then pan to downtown, as a user would.
+	await _travel(-23.0, 2.0, SEASHELL, 150)
+	await _travel(-23.0, 2.0, DOWNTOWN, 180)
+	await _travel(-23.0, 0.043, DOWNTOWN, 90)
+	var travel_frames := _frames.duplicate()
+	print("ISLAND TRAVEL frame ms ", _stats(travel_frames))
+	for shot in ISLAND_SHOTS:
+		_map.show_view(shot[1], shot[2], shot[3])
+		var start := Time.get_ticks_msec()
+		await _frame()
+		await _frame()
+		while not _settled() and Time.get_ticks_msec() - start < SETTLE_MS:
+			await _frame()
+		var r: Array = _map._stream.residency()
+		var t: Array = _map._stream.resident_triangles()
+		var settle_ms := Time.get_ticks_msec() - start
+		print("ISLAND SHOT %s: ground %d/%d, blocks %d/%d, %d ms; triangles terrain %d roofs %d walls %d" %
+			[shot[0], r[1], r[0], r[3], r[2], settle_ms, t[0], t[1], t[2]])
+		if not _settled():
+			printerr("%s did not finish streaming within %d ms" % [shot[0], SETTLE_MS])
+			failed = true
+		if shot[2] >= 0.7 and r[0] == 0:
+			printerr("%s has no detailed tiles at street level" % shot[0])
+			failed = true
+		if shot[2] < 0.7 and r[1] != 0:
+			printerr("%s kept %d detailed tiles at overview zoom" % [shot[0], r[1]])
+			failed = true
+		for i in 24:
+			await _frame()
+		var image := _viewport.get_texture().get_image()
+		if image == null or image.is_empty() or image.save_png(output.path_join(shot[0] + ".png")) != OK:
+			printerr("Could not capture ", shot[0])
+			failed = true
+	var loads := PackedFloat64Array()
+	for v in _map._stream.tile_latency_usec:
+		loads.append(v / 1000.0)
+	var blocks := PackedFloat64Array()
+	for v in _map._stream.block_latency_usec:
+		blocks.append(v / 1000.0)
+	print("ISLAND PERF timing: off-screen Forward+ SubViewport %dx%d, MSAA 4x, vsync off" % [CAPTURE_SIZE.x, CAPTURE_SIZE.y])
+	print("ISLAND PERF frame interval ms ", _stats(_frames))
+	print("ISLAND PERF viewport GPU ms ", _stats(_gpu))
+	print("ISLAND PERF ground tile load ms ", _stats(loads))
+	print("ISLAND PERF block load ms ", _stats(blocks))
+	print("ISLAND PERF peak video memory %.1f MiB, peak static memory %.1f MiB" %
+		[_peak_video / 1048576.0, _peak_static / 1048576.0])
+	print("ISLAND CAPTURE: " + ("FAIL" if failed else "PASS"))
+	return 1 if failed else 0

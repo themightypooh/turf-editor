@@ -83,6 +83,11 @@ var _staging_bytes := 0
 var _mask_dirty := false
 ## Block meshes still uploading: [xy, holder, remaining chunk arrays, request usec].
 var _pending: Array = []
+## Coarse island heights, kept to find the ground the camera is looking at.
+var _overview_heights := PackedFloat32Array()
+var _overview_cols := 0
+var _overview_rows := 0
+var _overview_step := 64.0
 ## Budget for terrain reservations plus roof/wall geometry; tests may lower it.
 var resident_budget := RESIDENT_BUDGET
 ## Request-to-visible time of each tile's ground, and of its block geometry.
@@ -107,6 +112,11 @@ func setup(path: String, manifest: Dictionary, origin: Vector2, building_materia
 	var cols := int(overview.cols)
 	var rows := int(overview.rows)
 	var heights := MeshData.read_packed(path.path_join(overview.height), cols * rows * 4).to_float32_array()
+	if heights.size() == cols * rows:
+		_overview_heights = heights
+		_overview_cols = cols
+		_overview_rows = rows
+		_overview_step = float(overview.step)
 	var arrays := MeshData.terrain(heights, cols, rows, float(overview.step))
 	var image := MeshData.webp(path.path_join(overview.ground))
 	if arrays.is_empty() or image == null:
@@ -125,6 +135,16 @@ func setup(path: String, manifest: Dictionary, origin: Vector2, building_materia
 	instance.position = Vector3(_corner.x, 0.0, _corner.y)
 	add_child(instance)
 	return true
+
+
+## Coarse ground height in metres under a plane point; 0 without data.
+func ground_height(point: Vector2) -> float:
+	if _overview_heights.is_empty():
+		return 0.0
+	var grid := (point - _corner) / _overview_step
+	var x := clampi(roundi(grid.x), 0, _overview_cols - 1)
+	var y := clampi(roundi(grid.y), 0, _overview_rows - 1)
+	return _overview_heights[y * _overview_cols + x]
 
 
 func update_view(center: Vector2, zoom: float, viewport_size: Vector2) -> void:
