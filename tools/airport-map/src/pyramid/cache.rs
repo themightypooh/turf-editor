@@ -15,13 +15,15 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{BufReader, Read, Write};
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub const LAYER_OPAQUE: u8 = 0;
 pub const LAYER_DECAL: u8 = 1;
+pub const LAYER_GLASS: u8 = 2;
 pub const NO_LOOK: u16 = u16::MAX;
-const MAGIC: &[u8; 4] = b"TMC2";
+const MAGIC: &[u8; 4] = b"TMC3";
+const MAGIC_OLD: &[u8; 4] = b"TMC2";
 /// Lookup maps are kept at up to this many texels a side (2 m on a 512 m section).
 const LOOK_SIDE: usize = 256;
 
@@ -163,12 +165,14 @@ pub struct ReduceStats {
     pub missing_textures: usize,
     pub node_transforms: usize,
     pub missing_looks: usize,
+    pub glass_triangles: usize,
 }
 
 #[derive(Deserialize)]
 struct Description {
     name: String,
     source: SourceId,
+    #[serde(default)]
     drawable: Drawable,
     #[serde(default)]
     meshes: Vec<ExportedMesh>,
@@ -179,7 +183,7 @@ struct SourceId {
     id: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct Drawable {
     #[serde(default)]
     members: Vec<String>,
@@ -322,7 +326,29 @@ fn material_shade(
     }
     if class == "decal" || alpha == "BLEND" {
         if class != "decal" {
-            return Shade::Skip; // glass, water planes, glows: not map surfaces
+            // Glass is kept as an opaque surface so glass towers have a skin;
+            // water planes and glows are still not map surfaces.
+            let words = [
+                material.name.as_str(),
+                extras.pointer("/shader_name").and_then(Value::as_str).unwrap_or(""),
+                extras.pointer("/classification/shader").and_then(Value::as_str).unwrap_or(""),
+                extras.pointer("/classification/family").and_then(Value::as_str).unwrap_or(""),
+            ].join(" ").to_lowercase();
+            let emissive = ["/emissive_source", "/emissive_strength"].iter()
+                .any(|p| extras.pointer(p).is_some_and(|v| !v.is_null()));
+            if emissive || ["water", "glow", "emissive", "light", "neon", "fire"]
+                .iter().any(|k| words.contains(k)) {
+                return Shade::Skip;
+            }
+            let glass = [118u8, 138, 150];
+            let rgb = match avg(base_colour_texture(extras)) {
+                Some((rgb, _)) => {
+                    let t = tint(rgb);
+                    std::array::from_fn(|i| ((u16::from(t[i]) + u16::from(glass[i])) / 2) as u8)
+                }
+                None => glass,
+            };
+            return Shade::Flat { rgb, a: 255, layer: LAYER_GLASS };
         }
         let Some((rgb, a)) = avg(base_colour_texture(extras)) else { return Shade::Skip };
         let a = (a as f64 * factor[3].clamp(0.0, 1.0)).round() as u8;
@@ -467,6 +493,9 @@ pub fn reduce(folder: &Path, root: &Path, cache_dir: &Path, textures: &TexCache,
                 out.tris.push(([base + t[0], base + t[1], base + t[2]], layer, look));
             }
             stats.triangles += indices.len() / 3;
+            if layer == LAYER_GLASS {
+                stats.glass_triangles += indices.len() / 3;
+            }
         }
     }
     members.retain(|m| !m.tris.is_empty());
@@ -526,6 +555,18 @@ pub fn write(path: &Path, resource: &Resource) -> Result<()> {
     Ok(())
 }
 
+/// The MAGIC of a cache file without decoding it all: the magic sits at the
+/// start of the zstd payload, after the 8-byte raw-length header. None when
+/// the file is absent, short, or not a readable cache file.
+pub fn version(path: &Path) -> Option<[u8; 4]> {
+    let mut f = File::open(path).ok()?;
+    f.seek(SeekFrom::Start(8)).ok()?;
+    let mut decoder = zstd::stream::read::Decoder::new(f).ok()?;
+    let mut magic = [0u8; 4];
+    decoder.read_exact(&mut magic).ok()?;
+    Some(magic)
+}
+
 pub fn read(path: &Path) -> Result<Resource> {
     let mut f = File::open(path)?;
     let mut len = [0u8; 8];
@@ -539,7 +580,8 @@ pub fn read(path: &Path) -> Result<Resource> {
         at += n;
         Ok(s)
     };
-    if take(4)? != MAGIC {
+    let magic = take(4)?;
+    if magic != MAGIC && magic != MAGIC_OLD {
         return Err(invalid("Not a current mesh cache file").into());
     }
     let nlooks = u32::from_le_bytes(take(4)?.try_into()?) as usize;

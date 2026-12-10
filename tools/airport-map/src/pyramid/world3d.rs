@@ -113,7 +113,7 @@ pub fn ingest_island(args: &[PathBuf]) -> Result<()> {
 
 use super::build::write_webp;
 use super::grid::TILE_PX;
-use super::preview3d::{GROUND_GUTTER, building_tile, godot_layout, ground_tile, write_packed};
+use super::preview3d::{GROUND_GUTTER, ISLAND_GROUND_SCALE, building_tile, godot_layout, ground_tile, write_packed};
 use super::scenery3d;
 use super::render::{self, LookStore, style};
 use super::water::Quads;
@@ -123,7 +123,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::time::Instant;
 
-const WORLD_VERSION: u32 = 20;
+const WORLD_VERSION: u32 = 21;
 /// Blocks, clay and decks are written Godot-ready (see preview3d::godot_layout).
 const MESH_LAYOUT: &str = "godot-pn8c";
 
@@ -334,11 +334,11 @@ pub fn render_island(regions: &[[f64; 4]]) -> Result<()> {
                     }
                     let raster = render::rasterize(&tris, &materials, b[0], b[3]);
                     drop(tris);
-                    ground_tile(&raster, &fallback, &quads, b, Some(&roads))
+                    ground_tile(&raster, &fallback, &quads, b, Some(&roads), ISLAND_GROUND_SCALE)
                 });
                 let name = format!("{x}_{y}");
                 let texture = format!("{name}.webp");
-                timed(2, || write_webp(&out.join(&texture), &rgb, TILE_PX + 2 * GROUND_GUTTER, 90.0))?;
+                timed(2, || write_webp(&out.join(&texture), &rgb, TILE_PX * ISLAND_GROUND_SCALE + 2 * GROUND_GUTTER * ISLAND_GROUND_SCALE, 90.0))?;
                 if let Some(row) = reusable_geometry.get(&xy) {
                     return Ok((xy, row.clone()));
                 }
@@ -412,7 +412,7 @@ pub fn render_island(regions: &[[f64; 4]]) -> Result<()> {
         .filter_map(serde_json::Value::as_str).collect();
     let manifest = serde_json::json!({
         "version": 2, "bounds": BOUNDS, "tiles": rows, "overview": overview,
-        "height_side": 129, "height_step": 2, "ground_gutter": GROUND_GUTTER,
+        "height_side": 129, "height_step": 2, "ground_gutter": GROUND_GUTTER * ISLAND_GROUND_SCALE,
         "world_version": WORLD_VERSION, "mesh_layout": MESH_LAYOUT, "tile_metres": grid::tile_metres(ZMAX),
         "cols": grid::cols(ZMAX), "rows": grid::rows(ZMAX),
         "heading_deg": grid::HEADING_DEG, "pitch_scale": grid::PITCH_SCALE,
@@ -521,11 +521,13 @@ fn refine_overview(out: &Path, fallback: &Fallback, mut rgb: Vec<u8>, rows: &[&s
     let painted: Vec<(Vec<(usize, [u8; 3])>, usize)> = rows.par_iter().filter_map(|row| {
         let b: Vec<f64> = row["bounds"].as_array()?.iter().filter_map(serde_json::Value::as_f64).collect();
         let image = super::build::read_webp(&out.join(row["ground"].as_str()?))?;
-        let side = TILE_PX + 2 * GROUND_GUTTER;
+        let gutter = GROUND_GUTTER * ISLAND_GROUND_SCALE;
+        let side = TILE_PX * ISLAND_GROUND_SCALE + 2 * gutter;
+        let mpp = grid::MAX_MPP / ISLAND_GROUND_SCALE as f64;
         if b.len() != 4 || image.len() != side * side * 3 {
             return None;
         }
-        let per = (fallback.spacing / grid::MAX_MPP).round() as usize;
+        let per = (fallback.spacing / mpp).round() as usize;
         let mut cells = Vec::new();
         let x0 = ((b[0] - fallback.west) / fallback.spacing).ceil().max(0.0) as usize;
         let y0 = ((fallback.north - b[3]) / fallback.spacing).ceil().max(0.0) as usize;
@@ -540,8 +542,8 @@ fn refine_overview(out: &Path, fallback: &Fallback, mut rgb: Vec<u8>, rows: &[&s
                     break;
                 }
                 // Tile pixels of this cell, around its centre.
-                let px = ((wx - b[0]) / grid::MAX_MPP) as isize + GROUND_GUTTER as isize - per as isize / 2;
-                let py = ((b[3] - wy) / grid::MAX_MPP) as isize + GROUND_GUTTER as isize - per as isize / 2;
+                let px = ((wx - b[0]) / mpp) as isize + gutter as isize - per as isize / 2;
+                let py = ((b[3] - wy) / mpp) as isize + gutter as isize - per as isize / 2;
                 let mut sum = [0u32; 3];
                 let mut n = 0;
                 for y in py.max(0)..(py + per as isize).min(side as isize) {

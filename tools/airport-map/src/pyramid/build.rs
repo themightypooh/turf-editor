@@ -101,6 +101,40 @@ fn overlaps(a: [f64; 4], b: [f64; 4]) -> bool {
     a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
 }
 
+/// Seed a parallel worker's sixng root with hardlinks to the main root's
+/// texture stubs, so sixng skips already-averaged textures there too
+/// instead of re-extracting them. Stubs are 0-byte and sixng never writes
+/// through an existing output, so sharing inodes is safe.
+fn seed_stub_tree(src_root: &Path, dst_root: &Path) -> Result<()> {
+    let src = src_root.join("textures");
+    let dst = dst_root.join("textures");
+    if !src.is_dir() || dst.is_dir() {
+        return Ok(());
+    }
+    let started = Instant::now();
+    let mut stack = vec![src.clone()];
+    let mut linked = 0usize;
+    while let Some(dir) = stack.pop() {
+        let rel = dir.strip_prefix(&src).unwrap_or(&dir);
+        fs::create_dir_all(dst.join(rel))?;
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let target = dst.join(rel).join(entry.file_name());
+                if fs::hard_link(&path, &target).is_err() {
+                    fs::copy(&path, &target)?;
+                }
+                linked += 1;
+            }
+        }
+    }
+    println!("ingest: seeded {} texture stubs into {} in {:.1}s", linked, dst_root.display(), started.elapsed().as_secs_f64());
+    Ok(())
+}
+
 /// Run sixng over the missing resources in small batches; reduce each batch
 /// into the mesh cache and leave nothing but texture stubs behind.
 pub(super) fn ingest(
@@ -116,54 +150,111 @@ pub(super) fn ingest(
 ) -> Result<(usize, Vec<(String, String)>)> {
     fs::create_dir_all(cache_dir)?;
     fs::create_dir_all(root)?;
-    let missing: Vec<&String> = needed.iter().filter(|id| {
-        let off = id.rsplit_once('@').map_or(id.as_str(), |(_, o)| o);
-        !cache_dir.join(format!("{off}.tmc")).is_file()
-    }).collect();
+    // Only a current (TMC3) cache file counts as present; older files are
+    // re-pulled so glass models reduced without glass get their skin.
+    // The version check opens every cache file, so run it in parallel.
+    let needed_vec: Vec<&String> = needed.iter().collect();
+    let mut missing_idx: Vec<usize> = needed_vec.par_iter().enumerate()
+        .filter(|(_, id)| {
+            let off = id.rsplit_once('@').map_or(id.as_str(), |(_, o)| o);
+            super::cache::version(&cache_dir.join(format!("{off}.tmc"))) != Some(*b"TMC3")
+        })
+        .map(|(i, _)| i)
+        .collect();
+    missing_idx.sort_unstable();
+    let missing: Vec<&String> = missing_idx.into_iter().map(|i| needed_vec[i]).collect();
     println!("ingest: {} resources needed, {} already cached, {} to extract", needed.len(), needed.len() - missing.len(), missing.len());
-    let mut failures: Vec<(String, String)> = Vec::new();
-    let mut reduced = 0;
+    let chunks: Vec<&[&String]> = missing.chunks(batch.max(1)).collect();
+    let total = chunks.len();
+    // Batches are independent (disjoint cache offsets, per-worker sixng
+    // roots, mutex-guarded texture cache), and sixng extraction is the
+    // wall-clock bottleneck, so run several batches at once.
+    let workers = std::env::var("TURF_INGEST_WORKERS").ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(6)
+        .clamp(1, 16)
+        .min(total.max(1));
+    println!("ingest: {total} batches, {workers} parallel workers");
+    for w in 1..workers {
+        seed_stub_tree(root, &root.join(format!("w{w}")))?;
+    }
+    let failures: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+    let notes: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let reduced = AtomicUsize::new(0);
+    let glass_triangles = AtomicUsize::new(0);
+    let done_batches = AtomicUsize::new(0);
+    let next = AtomicUsize::new(0);
+    let save_lock = Mutex::new(());
     let started = Instant::now();
-    for (n, chunk) in missing.chunks(batch.max(1)).enumerate() {
-        let list = root.join("batch-ids.txt");
-        fs::write(&list, chunk.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n"))?;
-        let out = Command::new(sixng)
-            .args(["--game"]).arg(game)
-            .args(["extract", "--work"]).arg(work)
-            .args(["--kind", "rageobj", "--id-file"]).arg(&list)
-            .args(["--lod", "0", "--tex", "dds", "--quiet", "-o"]).arg(root)
-            .arg("levels.rpf")
-            .output()?;
-        let text = String::from_utf8_lossy(&out.stdout);
-        if let Some(last) = text.lines().rev().find(|l| l.starts_with('{')) {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(last) {
-                if let Some(errors) = v.pointer("/result/errors").and_then(|e| e.as_array()) {
-                    for e in errors {
-                        let id = e.get("id").and_then(|v| v.as_str()).unwrap_or("?").to_owned();
-                        let why = e.get("error").map(|v| v.to_string()).unwrap_or_else(|| e.to_string());
-                        failures.push((id, format!("sixng: {why}")));
+    let results: Vec<std::result::Result<(), String>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers).map(|w| {
+            let (chunks, failures, notes, reduced, glass_triangles, done_batches, next, save_lock) =
+                (&chunks, &failures, &notes, &reduced, &glass_triangles, &done_batches, &next, &save_lock);
+            // Box<dyn Error> is not Send, so workers report errors as String.
+            scope.spawn(move || -> std::result::Result<(), String> {
+              let run = || -> Result<()> {
+                let wroot = if w == 0 { root.to_path_buf() } else { root.join(format!("w{w}")) };
+                fs::create_dir_all(&wroot)?;
+                loop {
+                    let n = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(chunk) = chunks.get(n) else { break };
+                    let list = wroot.join("batch-ids.txt");
+                    fs::write(&list, chunk.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n"))?;
+                    let out = Command::new(sixng)
+                        .args(["--game"]).arg(game)
+                        .args(["extract", "--work"]).arg(work)
+                        .args(["--kind", "rageobj", "--id-file"]).arg(&list)
+                        .args(["--lod", "0", "--tex", "dds", "--quiet", "-o"]).arg(&wroot)
+                        .arg("levels.rpf")
+                        .output()?;
+                    let text = String::from_utf8_lossy(&out.stdout);
+                    if let Some(last) = text.lines().rev().find(|l| l.starts_with('{')) {
+                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(last) {
+                            if let Some(errors) = v.pointer("/result/errors").and_then(|e| e.as_array()) {
+                                for e in errors {
+                                    let id = e.get("id").and_then(|v| v.as_str()).unwrap_or("?").to_owned();
+                                    let why = e.get("error").map(|v| v.to_string()).unwrap_or_else(|| e.to_string());
+                                    failures.lock().unwrap().push((id, format!("sixng: {why}")));
+                                }
+                            }
+                        }
                     }
+                    if !out.status.success() {
+                        notes.lock().unwrap().push(format!("sixng batch {n} exited {:?}: {}", out.status.code(), String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("")));
+                    }
+                    let (done, failed, stats) = reduce_all(&wroot, cache_dir, textures, true)?;
+                    reduced.fetch_add(done, Ordering::Relaxed);
+                    glass_triangles.fetch_add(stats.glass_triangles, Ordering::Relaxed);
+                    failures.lock().unwrap().extend(failed);
+                    stub_textures(&wroot)?;
+                    let _ = fs::remove_file(wroot.join("manifest.jsonl"));
+                    let done_n = done_batches.fetch_add(1, Ordering::Relaxed) + 1;
+                    if done_n % 10 == 0 {
+                        let _guard = save_lock.lock().unwrap();
+                        textures.save()?;
+                    }
+                    let el = started.elapsed().as_secs_f64();
+                    println!("ingest: batch {}/{} done, {} reduced, {} glass triangles, {:.0}s elapsed, ~{:.0}s left",
+                        done_n, total, reduced.load(Ordering::Relaxed), glass_triangles.load(Ordering::Relaxed),
+                        el, el / done_n as f64 * (total - done_n) as f64);
                 }
-            }
-        }
-        if !out.status.success() {
-            report.push(format!("sixng batch {n} exited {:?}: {}", out.status.code(), String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("")));
-        }
-        let (done, failed, _) = reduce_all(root, cache_dir, textures, true)?;
-        reduced += done;
-        failures.extend(failed);
-        stub_textures(root)?;
-        let _ = fs::remove_file(root.join("manifest.jsonl"));
-        if n % 10 == 9 {
-            textures.save()?;
-        }
-        let total = missing.len().div_ceil(batch.max(1));
-        let el = started.elapsed().as_secs_f64();
-        println!("ingest: batch {}/{} done, {} reduced, {:.0}s elapsed, ~{:.0}s left", n + 1, total, reduced, el, el / (n + 1) as f64 * (total - n - 1) as f64);
+                Ok(())
+              };
+              run().map_err(|e| e.to_string())
+            })
+        }).collect();
+        handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("ingest worker panicked".to_owned()))).collect()
+    });
+    for r in results {
+        r.map_err(|e| invalid(e))?;
     }
     textures.save()?;
+    report.extend(notes.into_inner().unwrap());
     let _ = fs::remove_dir_all(root.join("models"));
-    Ok((reduced, failures))
+    for w in 1..workers {
+        let _ = fs::remove_dir_all(root.join(format!("w{w}")).join("models"));
+    }
+    Ok((reduced.into_inner(), failures.into_inner().unwrap()))
 }
 
 fn tile_name(z: u32, x: u32, y: u32) -> String {

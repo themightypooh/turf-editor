@@ -16,6 +16,7 @@ use std::time::Instant;
 const AIRPORT: [f64; 4] = [-2752.0, -640.0, -2368.0, -320.0];
 const HEIGHT_STEP: usize = 2;
 pub(super) const GROUND_GUTTER: usize = 4;
+pub(super) const ISLAND_GROUND_SCALE: usize = 2;
 const HEIGHT_SIDE: usize = TILE_PX / (HEIGHT_STEP * 2) + 1;
 const MIN_ROOF_AREA: f64 = 10.0;
 const MIN_PLANT_AREA: f64 = 2.0;
@@ -126,7 +127,7 @@ pub fn build(args: &[PathBuf]) -> Result<()> {
         bins[0].retain_mut(render::PTri::prepare_preview_ground);
         let raster = render::rasterize(&bins[0], &materials, b[0], b[3]);
         let quads = water.near([b[0] - m, b[1] - m, b[2] + m, b[3] + m]);
-        let (rgb, heights) = ground_tile(&raster, &fallback, &quads, b, None);
+        let (rgb, heights) = ground_tile(&raster, &fallback, &quads, b, None, 1);
         let (vertices, roofs, walls, skipped) = building_tile(buildings.iter().copied().filter(here), cache_dir, b, bounds, true, None, None)?;
         let name = format!("{x}_{y}");
         let texture = format!("{name}.webp");
@@ -173,36 +174,43 @@ fn water_at(quads: &[&WaterQuad], x: f64, y: f64) -> f32 {
 
 pub(super) fn ground_tile(
     raster: &render::Raster, fallback: &Fallback, quads: &[&WaterQuad], b: [f64; 4],
-    roads: Option<&super::roads3d::Roads>,
+    roads: Option<&super::roads3d::Roads>, scale: usize,
 ) -> (Vec<u8>, Vec<u8>) {
-    let mut colours = vec![[0.0; 3]; OUT_W * OUT_W];
-    let mut wet = vec![false; OUT_W * OUT_W];
+    let out_mpp = grid::MAX_MPP / scale as f64;
+    let out_w = OUT_W * scale;
+    let ss = SS / scale;
+    let margin_px = MARGIN_PX * scale;
+    let tile_px = TILE_PX * scale;
+    let feather = FEATHER_PX * scale as u32;
+    let island = roads.is_some();
+    let gutter = if island { GROUND_GUTTER * scale } else { 0 };
+    let mut colours = vec![[0.0; 3]; out_w * out_w];
+    let mut wet = vec![false; out_w * out_w];
     let road_colour = STREET.map(render::srgb_lin);
     let shoulder_colour = CURB.map(render::srgb_lin);
     let lot_colour = [141, 150, 150].map(render::srgb_lin);
     let white_colour = PAINT_WHITE.map(render::srgb_lin);
     let yellow_colour = PAINT_YELLOW.map(render::srgb_lin);
     let road_pixels = roads.map(|roads| roads.tile(
-        b[0] - MARGIN_M, b[3] + MARGIN_M, OUT_W, grid::MAX_MPP,
+        b[0] - MARGIN_M, b[3] + MARGIN_M, out_w, out_mpp,
     )).unwrap_or_default();
-    let island = roads.is_some();
     // Where the detailed terrain raster has no sample the 8 m fallback
     // fills in; on the island its colour fades into the raster over a few
     // metres instead of meeting it in a hard straight seam.
-    let covered: Vec<bool> = (0..OUT_W * OUT_W).map(|i| {
-        let (x, y) = (i % OUT_W, i / OUT_W);
-        (y * SS..(y + 1) * SS).any(|sy| (x * SS..(x + 1) * SS).any(|sx| raster.z[sy * RAS_W + sx].is_finite()))
+    let covered: Vec<bool> = (0..out_w * out_w).map(|i| {
+        let (x, y) = (i % out_w, i / out_w);
+        (y * ss..(y + 1) * ss).any(|sy| (x * ss..(x + 1) * ss).any(|sx| raster.z[sy * RAS_W + sx].is_finite()))
     }).collect();
-    let gap = if island { distance_to(&covered, false, OUT_W, FEATHER_PX) } else { vec![FEATHER_PX; OUT_W * OUT_W] };
-    for y in 0..OUT_W {
-        for x in 0..OUT_W {
-            let i = y * OUT_W + x;
-            let world_x = b[0] - MARGIN_M + (x as f64 + 0.5) * grid::MAX_MPP;
-            let world_y = b[3] + MARGIN_M - (y as f64 + 0.5) * grid::MAX_MPP;
+    let gap = if island { distance_to(&covered, false, out_w, feather) } else { vec![feather; out_w * out_w] };
+    for y in 0..out_w {
+        for x in 0..out_w {
+            let i = y * out_w + x;
+            let world_x = b[0] - MARGIN_M + (x as f64 + 0.5) * out_mpp;
+            let world_y = b[3] + MARGIN_M - (y as f64 + 0.5) * out_mpp;
             let mut z = f32::NEG_INFINITY;
             let mut count = 0;
-            for sy in y * SS..(y + 1) * SS {
-                for sx in x * SS..(x + 1) * SS {
+            for sy in y * ss..(y + 1) * ss {
+                for sx in x * ss..(x + 1) * ss {
                     let j = sy * RAS_W + sx;
                     if raster.z[j].is_finite() {
                         z = z.max(raster.z[j]);
@@ -215,8 +223,8 @@ pub(super) fn ground_tile(
             }
             if count > 0 {
                 colours[i] = colours[i].map(|v| v / count as f32);
-                if gap[i] < FEATHER_PX {
-                    let t = gap[i] as f32 / FEATHER_PX as f32;
+                if gap[i] < feather {
+                    let t = gap[i] as f32 / feather as f32;
                     let coarse = fallback.sample_styled(world_x, world_y);
                     colours[i] = std::array::from_fn(|c| coarse[c] * (1.0 - t) + colours[i][c] * t);
                 }
@@ -258,7 +266,6 @@ pub(super) fn ground_tile(
             }
         }
     }
-    let gutter = if island { GROUND_GUTTER } else { 0 };
     let sand = style::SAND.map(render::srgb_lin);
     let grass = style::GRASS.map(render::srgb_lin);
     let grassy: Vec<_> = colours.iter().zip(&wet)
@@ -267,7 +274,7 @@ pub(super) fn ground_tile(
     // it follows a smoothed lawn mask and only borders paved ground, so
     // mottled scrub, dunes and verges no longer get doodled outlines.
     let (lawn, paved) = if island {
-        let lawn = majority(&grassy, OUT_W, 2);
+        let lawn = majority(&grassy, out_w, 2 * scale);
         let paved: Vec<bool> = colours.iter().zip(&wet).map(|(&c, &water)| {
             let s = c.map(render::lin_srgb);
             let (hi, lo) = (s.iter().copied().max().unwrap_or(0), s.iter().copied().min().unwrap_or(0));
@@ -275,16 +282,16 @@ pub(super) fn ground_tile(
         }).collect();
         (lawn, paved)
     } else {
-        (grassy.clone(), vec![true; OUT_W * OUT_W])
+        (grassy.clone(), vec![true; out_w * out_w])
     };
-    let size = TILE_PX + 2 * gutter;
+    let size = tile_px + 2 * gutter;
     let mut rgb = Vec::with_capacity(size * size * 3);
-    for y in MARGIN_PX - gutter..MARGIN_PX + TILE_PX + gutter {
-        for x in MARGIN_PX - gutter..MARGIN_PX + TILE_PX + gutter {
-            let i = y * OUT_W + x;
-            let z = raster.z[(y * SS) * RAS_W + x * SS];
+    for y in margin_px - gutter..margin_px + tile_px + gutter {
+        for x in margin_px - gutter..margin_px + tile_px + gutter {
+            let i = y * out_w + x;
+            let z = raster.z[(y * ss) * RAS_W + x * ss];
             if grassy[i] && lawn[i] && (!island || z < 34.0)
-                && render::grass_edge_neighbours(x, y, OUT_W).into_iter().any(|j| !lawn[j] && !wet[j] && paved[j]) {
+                && render::grass_edge_neighbours(x, y, out_w).into_iter().any(|j| !lawn[j] && !wet[j] && paved[j]) {
                 rgb.extend_from_slice(&style::GRASS_EDGE);
             } else {
                 let mut colour = colours[i];
@@ -292,8 +299,8 @@ pub(super) fn ground_tile(
                     // Suppress low-contrast sub-metre speckle without blurring
                     // lawn edges or bright taxi markings into the apron.
                     let mut count = 1.0;
-                    for j in render::grass_edge_neighbours(x, y, OUT_W).into_iter()
-                        .chain([i - 1, i + 1, i - OUT_W, i + OUT_W])
+                    for j in render::grass_edge_neighbours(x, y, out_w).into_iter()
+                        .chain([i - 1, i + 1, i - out_w, i + out_w])
                     {
                         if !wet[j] && colours[j].iter().zip(colours[i]).all(|(a, b)| (a - b).abs() < 0.09) {
                             for (sum, neighbour) in colour.iter_mut().zip(colours[j]) {
@@ -304,8 +311,8 @@ pub(super) fn ground_tile(
                     }
                     colour = colour.map(|c| c / count);
                     if island {
-                        let wx = b[0] - MARGIN_M + (x as f64 + 0.5) * grid::MAX_MPP;
-                        let wy = b[3] + MARGIN_M - (y as f64 + 0.5) * grid::MAX_MPP;
+                        let wx = b[0] - MARGIN_M + (x as f64 + 0.5) * out_mpp;
+                        let wy = b[3] + MARGIN_M - (y as f64 + 0.5) * out_mpp;
                         if colour.iter().zip(sand).map(|(a, b)| (a - b).abs()).sum::<f32>() < 0.075 {
                             let grain = ((wx * 0.13 + wy * 0.04).sin() * (wy * 0.16 - wx * 0.07).cos()) as f32;
                             let waterline = water_at(quads, wx, wy);

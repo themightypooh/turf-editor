@@ -3,6 +3,10 @@ render_mode specular_schlick_ggx;
 
 uniform sampler2D ground : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform float night = 0.0;
+// Open water at the island's deep colour shows the unlit ocean, exactly as
+// the coarse overview does, so the sea has one tone across both layers.
+uniform vec4 ocean : source_color;
+uniform vec4 deep_water : source_color;
 varying vec2 world_xz;
 
 void vertex() {
@@ -24,9 +28,10 @@ void fragment() {
 		float crest = smoothstep(0.71, 0.99, ripple * 0.80 + cross_ripple * 0.20);
 		colour += vec3(0.031, 0.044, 0.044) * crest * shallow * (1.0 - 0.75 * night);
 	}
-	ALBEDO = colour;
+	float deep = 1.0 - smoothstep(0.008, 0.038, distance(colour, deep_water.rgb));
+	ALBEDO = colour * (1.0 - deep);
 	float dark_pavement = (1.0 - sea) * (1.0 - smoothstep(0.19, 0.38, colour.g));
 	SPECULAR = night * (0.20 * dark_pavement + 0.26 * sea);
 	ROUGHNESS = 1.0 - night * (0.36 * dark_pavement + 0.50 * sea);
-	EMISSION = vec3(0.011, 0.025, 0.032) * night * shallow;
+	EMISSION = vec3(0.011, 0.025, 0.032) * night * shallow + ocean.rgb * deep;
 }

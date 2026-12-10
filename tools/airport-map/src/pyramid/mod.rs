@@ -68,6 +68,7 @@ pub fn reduce_all(root: &Path, cache_dir: &Path, textures: &texavg::TexCache, de
                 t.missing_textures += stats.missing_textures;
                 t.node_transforms += stats.node_transforms;
                 t.missing_looks += stats.missing_looks;
+                t.glass_triangles += stats.glass_triangles;
             }
             Err(e) => failures.lock().unwrap().push((format!("levels.rpf@{offset}"), e.to_string())),
         }
@@ -115,8 +116,8 @@ pub fn cmd_reduce(args: &[PathBuf]) -> Result<()> {
     textures.save()?;
     let bytes: u64 = fs::read_dir(cache_dir)?.filter_map(|e| e.ok()?.metadata().ok()).map(|m| m.len()).sum();
     println!(
-        "reduce: {done} resources, {} triangles, {} node transforms applied, {} prims skipped, {} missing textures, {} texture averages, cache {:.1} MB, {:.1}s",
-        stats.triangles, stats.node_transforms, stats.skipped_prims, stats.missing_textures,
+        "reduce: {done} resources, {} triangles ({} glass), {} node transforms applied, {} prims skipped, {} missing textures, {} texture averages, cache {:.1} MB, {:.1}s",
+        stats.triangles, stats.glass_triangles, stats.node_transforms, stats.skipped_prims, stats.missing_textures,
         textures.len(), bytes as f64 / 1e6, started.elapsed().as_secs_f64()
     );
     for (id, reason) in &failures {

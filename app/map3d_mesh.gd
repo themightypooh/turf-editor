@@ -122,9 +122,37 @@ static func blocks(raw: PackedByteArray, first := 0, triangles := -1) -> Array:
 	return arrays
 
 
+## Triangles [first, first + triangles) of a Godot-layout block mesh
+## (`godot-pn8c`: every position as f32 triples, then every flat normal as
+## RGBA8 snorm, then RGBA8 colours) out of `total`. Only slices and native
+## conversions: no per-vertex script, so even million-triangle tiles decode
+## in milliseconds. Normals go to CUSTOM1 and colours to CUSTOM0 for
+## map3d_blocks.gdshader, which sets NORMAL from CUSTOM1.
+static func blocks_godot(raw: PackedByteArray, total: int, first := 0, triangles := -1) -> Array:
+	if triangles < 0:
+		triangles = total - first
+	if raw.size() != total * GODOT_TRIANGLE_BYTES or first < 0 or triangles <= 0 or first + triangles > total:
+		return []
+	var a := first * 36
+	var b := (first + triangles) * 36
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = raw.slice(a, b).to_vector3_array()
+	arrays[Mesh.ARRAY_CUSTOM1] = raw.slice(total * 36 + first * 12, total * 36 + (first + triangles) * 12)
+	arrays[Mesh.ARRAY_CUSTOM0] = raw.slice(total * 48 + first * 12, total * 48 + (first + triangles) * 12)
+	return arrays
+
+
+## Bytes per triangle in the `godot-pn8c` layout: 3 x (12 position + 4 normal + 4 colour).
+const GODOT_TRIANGLE_BYTES := 60
+const GODOT_FLAGS := (Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) \
+	| (Mesh.ARRAY_CUSTOM_RGBA8_SNORM << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT)
+
+
 static func instance(arrays: Array, mat: Material) -> MeshInstance3D:
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var flags := GODOT_FLAGS if arrays[Mesh.ARRAY_CUSTOM0] != null else 0
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, flags)
 	var node := MeshInstance3D.new()
 	node.mesh = mesh
 	node.material_override = mat

@@ -65,6 +65,8 @@ pub struct Primitive {
 
 #[derive(Deserialize)]
 pub struct Material {
+    #[serde(default)]
+    pub name: String,
     #[serde(rename = "alphaMode")]
     pub alpha_mode: Option<String>,
     #[serde(rename = "pbrMetallicRoughness")]

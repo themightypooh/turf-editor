@@ -25,6 +25,11 @@ const MAX_ZOOM := 8.0
 const DETAIL_FOV := 28.0
 const CLOSE_FOV := 17.0
 const PERSPECTIVE_ZOOM := 0.66
+## Where the island map opens: downtown, close enough to read the streets.
+## It opens straight there behind the loading cover; the zoomed-out island
+## is never shown first.
+const START_CENTER := Vector2(-475.27, -293.47)
+const START_ZOOM := 2.0
 
 var min_zoom := 0.25
 var island := false
@@ -55,6 +60,16 @@ var _zoom := 2.0
 var _next_zoom := 2.0
 var _center := Vector2.ZERO   # local east/south metres
 var _next_center := Vector2.ZERO
+var _load_panel: PanelContainer
+var _load_bar: ProgressBar
+var _load_text: Label
+var _load_since := 0
+var _load_shown := 0.0
+## Frames in a row with nothing left to load; the cover lifts after a few.
+var _clear_frames := 0
+## View size the clear frames were counted at: a window still growing to its
+## real size starts the count again, so a part-size view never shows.
+var _cover_size := Vector2.ZERO
 
 
 func _ready() -> void:
@@ -79,6 +94,8 @@ func _ready() -> void:
 		add_child(_stream)
 		_building_style = ShaderMaterial.new()
 		_building_style.shader = BuildingShader
+		_building_style.set_shader_parameter("legacy_clay", int(manifest.get("world_version", 0)) < 19)
+		_building_style.set_shader_parameter("godot_layout", String(manifest.get("mesh_layout", "")) == "godot-pn8c")
 		var data_dir := data_root().path_join("island")
 		if not _stream.setup(data_dir, manifest, _origin, _building_style):
 			push_error("Could not load the 3D island overview.")
@@ -96,11 +113,15 @@ func _ready() -> void:
 	add_child(_camera)
 	_camera.make_current()
 	ready_to_view = true
-	show_view(_default_heading, 0.043 if island else 2.0)
+	if island:
+		show_view(_default_heading, START_ZOOM, START_CENTER)
+	else:
+		show_view(_default_heading, 2.0)
 	if island:
 		set_hour(13.0)
 		if interactive:
 			_add_time_control()
+			_add_loading_bar()
 
 
 func _add_time_control() -> void:
@@ -142,6 +163,67 @@ func _add_time_control() -> void:
 	row.add_child(plan)
 
 
+## Like opening an area: the map stays hidden behind one loading screen
+## until everything for the view is in, then shows complete. Input waits too.
+func _add_loading_bar() -> void:
+	var overlay := CanvasLayer.new()
+	overlay.layer = 10
+	add_child(overlay)
+	_load_panel = PanelContainer.new()
+	_load_panel.theme = UITheme.make()
+	var cover := StyleBoxFlat.new()
+	cover.bg_color = UITheme.BG0
+	_load_panel.add_theme_stylebox_override("panel", cover)
+	_load_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	overlay.add_child(_load_panel)
+	_load_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Covered from the first frame: the map is never seen before it is ready.
+	_load_panel.visible = true
+	var center := CenterContainer.new()
+	_load_panel.add_child(center)
+	var column := VBoxContainer.new()
+	column.custom_minimum_size.x = 420.0
+	column.add_theme_constant_override("separation", 10)
+	center.add_child(column)
+	_load_text = UITheme.label("Loading the map")
+	_load_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	column.add_child(_load_text)
+	_load_bar = ProgressBar.new()
+	_load_bar.show_percentage = false
+	_load_bar.max_value = 1000
+	_load_bar.custom_minimum_size.y = 10
+	column.add_child(_load_bar)
+
+
+func _update_loading_bar(delta: float) -> void:
+	if _load_panel == null:
+		return
+	var view_size := get_viewport().get_visible_rect().size
+	if view_size != _cover_size:
+		_cover_size = view_size
+		_clear_frames = 0
+	if not _stream.loading():
+		_clear_frames += 1
+		if _clear_frames >= 3:
+			_load_since = 0
+			_load_panel.visible = false
+		return
+	_clear_frames = 0
+	if _load_since == 0:
+		_load_since = Time.get_ticks_msec()
+		_load_shown = 0.0
+	var progress: Vector2 = _stream.load_progress()
+	var real := progress.x / maxf(1.0, progress.y)
+	_load_shown = lerpf(_load_shown, real, 1.0 - exp(-8.0 * delta))
+	_load_bar.value = _load_shown * 1000.0
+	_load_text.text = "Loading the map  %d%%" % roundi(real * 100.0)
+	_load_panel.visible = true
+
+
+func is_loading() -> bool:
+	return _load_panel != null and _load_panel.visible
+
+
 func set_plan_view(enabled: bool) -> void:
 	_plan = enabled
 	_update_camera()
@@ -164,6 +246,8 @@ func set_hour(hour: float) -> void:
 	_sun.position = bearing * 50.0
 	_sun.look_at(Vector3.ZERO, Vector3.UP)
 	_building_style.set_shader_parameter("night", night)
+	_building_style.set_shader_parameter("sun_dir", _sun.global_transform.basis.z)
+	_building_style.set_shader_parameter("fill", 0.07 * daylight)
 	_stream.set_night(night, ocean)
 	_night_lights.set_amount(night)
 	if _clock_text != null:
@@ -225,10 +309,11 @@ func _process(delta: float) -> void:
 	if _stream != null:
 		_stream.update_view(_center, _zoom, view_size)
 		_night_lights.update_view(_center, _zoom, view_size)
+		_update_loading_bar(delta)
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not interactive or not ready_to_view:
+	if not interactive or not ready_to_view or is_loading():
 		return
 	if event is InputEventMouseMotion:
 		if event.button_mask & MOUSE_BUTTON_MASK_LEFT and not _plan:
@@ -285,13 +370,16 @@ func _update_camera() -> void:
 		_camera.fov = _detail_fov(_zoom)
 		distance = height / (2.0 * tan(deg_to_rad(_camera.fov * 0.5)))
 		target.y = _stream.ground_height(_center)
-		_sun.directional_shadow_max_distance = maxf(1250.0, distance + height * 0.62)
+		# Split shadows over what is on screen: the far edge of the view lies
+		# about distance + 1.5 view heights away at this pitch.
+		_sun.directional_shadow_max_distance = clampf(distance + height * 1.5, 150.0, 2600.0)
 		_environment.ssao_enabled = _zoom >= 3.0
 	else:
 		_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 		if island:
 			distance = maxf(distance, _viewport_size.length() / _zoom * 0.6)
 			_environment.ssao_enabled = false
+			_sun.directional_shadow_max_distance = 2600.0
 	_camera.size = height
 	_camera.far = maxf(1750.0, distance * 2.0)
 	_camera.position = target + back * distance
@@ -417,7 +505,9 @@ func _add_lighting(manifest: Dictionary) -> void:
 	env.ambient_light_color = Color.WHITE
 	env.ambient_light_energy = 0.44 if island else 0.68
 	if island:
-		RenderingServer.environment_set_ssao_quality(RenderingServer.ENV_SSAO_QUALITY_LOW, true, 0.35, 2, 1400.0, 2050.0)
+		# Full-size, medium-quality SSAO: the half-size low setting left a
+		# regular dot stipple over lawns and hillsides at close zoom.
+		RenderingServer.environment_set_ssao_quality(RenderingServer.ENV_SSAO_QUALITY_MEDIUM, false, 0.5, 2, 1400.0, 2050.0)
 		env.ssao_radius = 3.1
 		env.ssao_intensity = 1.65
 		env.ssao_power = 1.45
@@ -431,12 +521,19 @@ func _add_lighting(manifest: Dictionary) -> void:
 	var sun := DirectionalLight3D.new()
 	sun.light_energy = 0.49 if island else 0.42
 	sun.shadow_enabled = true
-	sun.shadow_blur = 3.2 if island else 2.5
+	sun.shadow_blur = 1.1 if island else 2.5
 	sun.shadow_opacity = 0.92 if island else 0.72
 	if island:
 		sun.shadow_bias = 0.035
-		sun.shadow_normal_bias = 0.32
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+		sun.shadow_normal_bias = 1.1
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		sun.directional_shadow_split_1 = 0.08
+		sun.directional_shadow_split_2 = 0.22
+		sun.directional_shadow_split_3 = 0.5
+		sun.directional_shadow_blend_splits = true
+		RenderingServer.directional_shadow_atlas_set_size(8192, true)
+	else:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 1250.0
 	_sun_vector = Vector3(direction[0], direction[2], -direction[1])
 	sun.position = _sun_vector * 50.0
