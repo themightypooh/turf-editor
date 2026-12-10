@@ -25,6 +25,18 @@ pub fn roof_detail(p: &Placement) -> bool {
         .any(|part| matches!(part, "dtl" | "dtls" | "detail" | "details"))
 }
 
+/// Thin overhead and surface clutter (power cables, wiring, ropes, cloth,
+/// netting, water scum, decals, sprinklers). From above it reads as white
+/// scribbles over streets and water rather than as a structure, so the 3D
+/// map leaves it out; the 2D renderer keeps its own rules.
+pub fn surface_clutter(p: &Placement) -> bool {
+    let name = p.member.as_str();
+    p.kind == Kind::Structure
+        && (["cable", "wiring", "wires", "scum", "algae", "decal", "sprinkler", "puddle", "netting"]
+            .iter().any(|k| name.contains(k))
+            || name.split('_').any(|part| matches!(part, "cloth" | "rope" | "ropes") || part.ends_with("ropes")))
+}
+
 pub fn detailed_tiles(fallback: &Fallback, table: &placements::Table) -> HashSet<(u32, u32)> {
     let mut tiles = HashSet::new();
     for y in 0..fallback.height {
@@ -98,7 +110,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::time::Instant;
 
-const WORLD_VERSION: u32 = 7;
+const WORLD_VERSION: u32 = 9;
 const OVERVIEW_STEP: usize = 64;
 
 #[derive(Default)]
@@ -136,7 +148,7 @@ pub fn render_island(region: Option<[f64; 4]>) -> Result<()> {
     }
     let mut available = HashMap::new();
     let mut absent = BTreeSet::new();
-    for p in table.placements.iter().filter(|p| !roof_detail(p)) {
+    for p in table.placements.iter().filter(|p| !roof_detail(p) && !surface_clutter(p)) {
         let reaches = visible_tiles(p).any(|xy| tiles.contains_key(&xy));
         if !reaches {
             continue;
@@ -156,7 +168,7 @@ pub fn render_island(region: Option<[f64; 4]>) -> Result<()> {
         }
     }
 
-    let overview = write_overview(out, &fallback, &roads)?;
+    let overview = write_overview(out, &fallback, &roads, &water)?;
     let checkpoint = Path::new("build/map/map3d-published.jsonl");
     // Cache availability belongs in the resume key so a later extraction
     // naturally replaces previews generated with coarse ground.
@@ -276,13 +288,22 @@ fn read_checkpoint(path: &Path, out: &Path, key: &str)
     Ok(done)
 }
 
-fn write_overview(out: &Path, fallback: &Fallback, roads: &Roads) -> Result<serde_json::Value> {
+fn write_overview(out: &Path, fallback: &Fallback, roads: &Roads, water: &Quads) -> Result<serde_json::Value> {
     let mut rgb = Vec::with_capacity(3 * fallback.width * fallback.height);
     let roads = roads.overview(fallback.west, fallback.north, fallback.width, fallback.height, fallback.spacing);
     for (i, (&z, &rgba)) in fallback.z.iter().zip(&fallback.rgba).enumerate() {
         let [r, g, b, a] = rgba;
+        // Same rule as the detailed tiles: water quads give the real surface,
+        // so inland lakes and wetlands above sea level get their true depth.
+        let wx = fallback.west + ((i % fallback.width) as f64 + 0.5) * fallback.spacing;
+        let wy = fallback.north - ((i / fallback.width) as f64 + 0.5) * fallback.spacing;
+        let surface = water.near([wx, wy, wx, wy]).iter().filter(|q| q.covers(wx, wy))
+            .map(|q| q.z).fold(f32::NEG_INFINITY, f32::max);
         let water = i32::from(g) - i32::from(r) > 30 && i32::from(b) + 8 >= i32::from(g);
-        let colour = if water {
+        let colour = if z.is_finite() && surface.is_finite() && surface > z + 0.02 {
+            let depth = (surface - z).min(60.0);
+            render::water_colour(depth, 1.0 - (-depth / 6.0).exp()).map(render::lin_srgb)
+        } else if water {
             let depth = if z.is_finite() { (-z).max(0.15) } else { 60.0 };
             render::water_colour(depth, 1.0 - (-depth / 6.0).exp()).map(render::lin_srgb)
         } else if a == 0 {

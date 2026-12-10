@@ -140,7 +140,10 @@ impl PTri {
         }
         let [r, g, b] = self.rgb[0].map(u32::from);
         let luma = (2126 * r + 7152 * g + 722 * b) / 10000;
+        // Pure white is an untinted mask texture (tyre and mowing marks,
+        // foam), not paint: it drew bright scribbles across lots and lawns.
         luma >= 165 && self.alpha.iter().copied().max().unwrap_or(0) >= 80
+            && self.rgb.iter().any(|c| *c != [255, 255, 255])
     }
 }
 
