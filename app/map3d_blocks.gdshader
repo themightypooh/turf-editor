@@ -7,6 +7,13 @@ uniform vec3 sun_dir = vec3(-0.42, 0.744, -0.52);
 uniform float fill = 0.0;
 /// Payload colours ride in CUSTOM0 (RGBA8), flat normals in CUSTOM1
 /// (RGBA8 snorm); one palette at every LOD since manifest format v3.
+/// Level cross-fade from the stream: positive draws the arriving dither
+/// pattern, negative its complement for a node on its way out.
+instance uniform float fade = 1.0;
+
+float level_dither(vec2 frag) {
+	return fract(52.9829189 * fract(dot(frag, vec2(0.06711056, 0.00583715))));
+}
 varying vec3 world;
 varying vec3 facing;
 varying vec4 paint;
@@ -19,6 +26,10 @@ void vertex() {
 }
 
 void fragment() {
+	float d = level_dither(FRAGCOORD.xy);
+	if (fade < 0.0 ? d < 1.0 + fade : d >= fade) {
+		discard;
+	}
 	vec3 c = paint.rgb;
 	vec3 albedo = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
 	ALBEDO = albedo;

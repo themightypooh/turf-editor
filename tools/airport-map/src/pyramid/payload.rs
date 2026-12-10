@@ -11,7 +11,7 @@
 //! absolute elevation), normals RGBA8 snorm, colours RGBA8. 60 B/triangle.
 
 use super::cache::{self, LAYER_DECAL, LAYER_GLASS};
-use super::clay3d::{CLAY, LaneGrid, LaneUse, ROAD, UNDER};
+use super::clay3d::{LaneGrid, LaneUse, ROAD, UNDER};
 use super::placements::{Category, Placement};
 use super::preview3d::{append_face, cache_path, godot_layout, placed_member};
 use super::roads3d::Lane;
@@ -19,10 +19,9 @@ use crate::Result;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-pub(super) const BAKER_VERSION: &str = "payload-1";
+pub(super) const BAKER_VERSION: &str = "payload-2";
 pub(super) const HEADER_BYTES: usize = 64;
-/// Glass tone, mixed 50/50 with the vertex colour.
-const GLASS: [u8; 3] = [118, 138, 150];
+
 
 #[derive(Clone, Copy)]
 pub(super) struct LodSpec {
@@ -73,10 +72,11 @@ fn mix(a: [u8; 3], b: [u8; 3], t: f64) -> [u8; 3] {
     std::array::from_fn(|i| (f64::from(a[i]) * (1.0 - t) + f64::from(b[i]) * t).round() as u8)
 }
 
-/// Unified palette: vertex colour mixed 35% toward clay grey, height shade
-/// 0.86..1.0 foot->top, undersides mixed halfway to the UNDER tone.
+/// Real vertex colour (texture average) with a form cue: height shade
+/// 0.86..1.0 foot->top, undersides mixed halfway to the UNDER tone. No
+/// palette: the runtime derives its clay grey from this colour's luma.
 fn opaque_colour(vertex: [u8; 4], up: f64, z: f64, base: f64, top: f64) -> [u8; 3] {
-    let mut c = mix([vertex[0], vertex[1], vertex[2]], CLAY, 0.35);
+    let mut c = [vertex[0], vertex[1], vertex[2]];
     if up < -0.5 {
         c = mix(c, UNDER, 0.5);
     }
@@ -86,7 +86,7 @@ fn opaque_colour(vertex: [u8; 4], up: f64, z: f64, base: f64, top: f64) -> [u8; 
 }
 
 fn glass_colour(vertex: [u8; 4]) -> [u8; 3] {
-    mix([vertex[0], vertex[1], vertex[2]], GLASS, 0.5)
+    [vertex[0], vertex[1], vertex[2]]
 }
 
 /// Cell keys of a face in a canonical rotation that keeps their cyclic
@@ -353,10 +353,9 @@ mod tests {
     }
 
     #[test]
-    fn palette_mixes() {
-        // Vertex at top of its member: no height shade.
-        assert_eq!(opaque_colour([0, 0, 0, 255], 1.0, 10.0, 0.0, 10.0),
-            mix([0, 0, 0], CLAY, 0.35));
+    fn real_colours() {
+        // Vertex at top of its member: no height shade, colour unchanged.
+        assert_eq!(opaque_colour([40, 90, 140, 255], 1.0, 10.0, 0.0, 10.0), [40, 90, 140]);
         // Underside is darker than the same face facing up.
         let up = opaque_colour([200, 200, 200, 255], 1.0, 10.0, 0.0, 10.0);
         let under = opaque_colour([200, 200, 200, 255], -1.0, 10.0, 0.0, 10.0);

@@ -1,0 +1,443 @@
+//! Island 3D map, manifest format 4: one quadtree, one format.
+//!
+//! Level 0 roots are 1024 m and cover the whole grid, always, so the
+//! runtime can preload every root behind its loading screen and never show
+//! a hole. Level 1 (512 m) and level 2 (256 m) nodes exist under the roots
+//! being baked in detail (`--region`, or every root). A node is the unit the
+//! runtime loads: one ground (texture + height) and one payload (`.t3`,
+//! submeshes [opaque, glass, road]).
+//!
+//! Ground is made once, at level 2, by `preview3d::ground_tile`; parents are
+//! exact box downsamples of their children (texture in linear light, heights
+//! by decimation), so every level shares one palette and one terrain.
+//! Payload colours are the real per-vertex colours (texture averages); the
+//! runtime greys them outside a selection, so there is no second palette.
+
+use super::build::write_webp;
+use super::grid::{self, TILE_PX, ZMAX};
+use super::payload::{self, LodSpec};
+use super::placements::{self, Category, Kind, LOD_DETAIL, LOD_PARENT0, LOD_PARENT1, Placement};
+use super::preview3d::{GROUND_GUTTER, ISLAND_GROUND_SCALE, cache_path, ground_tile, write_packed};
+use super::render::{self, LookStore, MARGIN_M, style};
+use super::roads3d::Roads;
+use super::scenery3d;
+use super::water::Quads;
+use super::world3d::{BOUNDS, fallback, television_set, transport_deck, visible_tiles};
+use crate::{Result, invalid};
+use rayon::prelude::*;
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
+
+pub(super) const FORMAT_VERSION: u32 = 4;
+const NODE_M: [f64; 3] = [1024.0, 512.0, 256.0];
+/// Ground texture: 1024 px inside, 8 px gutter each side, at every level.
+const INNER: usize = TILE_PX * ISLAND_GROUND_SCALE;
+const GUTTER: usize = GROUND_GUTTER * ISLAND_GROUND_SCALE;
+const SIDE: usize = INNER + 2 * GUTTER;
+const HEIGHT_SIDE: usize = 129;
+const DETAIL_BUDGET: usize = 1_200_000;
+const PARENT1_BUDGET: usize = 600_000;
+const ROOT_BUDGET: usize = 120_000;
+/// Every root is resident for the life of the view.
+const ROOTS_TOTAL_BUDGET: usize = 3_000_000;
+const PARENT1_LADDER: [LodSpec; 3] = [
+    payload::PARENT1,
+    LodSpec { weld: 0.84, min_face_area: 2.0, geometric_error_m: 6.0 },
+    LodSpec { weld: 1.12, min_face_area: 4.0, geometric_error_m: 6.0 },
+];
+const ROOT_LADDER: [LodSpec; 4] = [
+    payload::PARENT0,
+    LodSpec { weld: 1.68, min_face_area: 9.0, geometric_error_m: 24.0 },
+    LodSpec { weld: 2.24, min_face_area: 16.0, geometric_error_m: 24.0 },
+    LodSpec { weld: 3.36, min_face_area: 36.0, geometric_error_m: 24.0 },
+];
+
+fn root_cols() -> u32 {
+    grid::cols(ZMAX).div_ceil(4)
+}
+
+fn root_rows() -> u32 {
+    grid::rows(ZMAX).div_ceil(4)
+}
+
+pub(super) fn node_bounds(level: usize, x: u32, y: u32) -> [f64; 4] {
+    let size = NODE_M[level];
+    let west = grid::WEST + f64::from(x) * size;
+    let north = grid::NORTH - f64::from(y) * size;
+    [west, north - size, west + size, north]
+}
+
+fn node_id(level: usize, x: u32, y: u32) -> String {
+    format!("{level}_{x}_{y}")
+}
+
+/// Level-2 cell owning a position (west/north inclusive), inside or past
+/// the grid's east/south edge (roots overhang it by up to 768 m).
+fn owner(p: &Placement) -> Option<(u32, u32)> {
+    let [x, y, _] = p.position;
+    if x < grid::WEST || y > grid::NORTH {
+        return None;
+    }
+    let cx = ((x - grid::WEST) / NODE_M[2]).floor() as u32;
+    let cy = ((grid::NORTH - y) / NODE_M[2]).floor() as u32;
+    (cx < root_cols() * 4 && cy < root_rows() * 4).then_some((cx, cy))
+}
+
+/// sRGB ground texture with a gutter, `SIDE` square.
+struct Ground {
+    rgb: Vec<u8>,
+    heights: Vec<f32>,
+}
+
+fn decimate_heights(children: [&Ground; 4]) -> Vec<f32> {
+    let mut out = Vec::with_capacity(HEIGHT_SIDE * HEIGHT_SIDE);
+    let half = (HEIGHT_SIDE - 1) / 2;
+    let pick = |i: usize| if i == HEIGHT_SIDE - 1 { (1, HEIGHT_SIDE - 1) } else { (i / half, (i % half) * 2) };
+    for y in 0..HEIGHT_SIDE {
+        let (cy, ly) = pick(y);
+        for x in 0..HEIGHT_SIDE {
+            let (cx, lx) = pick(x);
+            out.push(children[cy * 2 + cx].heights[ly * HEIGHT_SIDE + lx]);
+        }
+    }
+    out
+}
+
+/// Parent ground: the children's interiors (NW, NE, SW, SE) as one 2x
+/// mosaic, box-filtered in linear light, gutter filled by edge clamp.
+fn downsample(children: [&Ground; 4]) -> Ground {
+    let lin: Vec<f32> = (0..=255u8).map(render::srgb_lin).collect();
+    let mut inner = vec![0u8; INNER * INNER * 3];
+    for y in 0..INNER {
+        for x in 0..INNER {
+            let (cx, cy) = (x * 2 / INNER, y * 2 / INNER);
+            let child = children[cy * 2 + cx];
+            let (lx, ly) = ((x * 2) % INNER, (y * 2) % INNER);
+            for c in 0..3 {
+                let mut sum = 0.0;
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let at = ((GUTTER + ly + dy) * SIDE + GUTTER + lx + dx) * 3 + c;
+                    sum += lin[child.rgb[at] as usize];
+                }
+                inner[(y * INNER + x) * 3 + c] = render::lin_srgb(sum * 0.25);
+            }
+        }
+    }
+    let mut rgb = Vec::with_capacity(SIDE * SIDE * 3);
+    for y in 0..SIDE {
+        let iy = y.saturating_sub(GUTTER).min(INNER - 1);
+        for x in 0..SIDE {
+            let ix = x.saturating_sub(GUTTER).min(INNER - 1);
+            rgb.extend_from_slice(&inner[(iy * INNER + ix) * 3..][..3]);
+        }
+    }
+    Ground { rgb, heights: decimate_heights(children) }
+}
+
+struct Inputs<'a> {
+    terrain: HashMap<(u32, u32), Vec<&'a Placement>>,
+    owned: HashMap<(u32, u32), Vec<&'a Placement>>,
+    scenery: &'a scenery3d::Tiles,
+    fallback: &'a render::Fallback,
+    roads: &'a Roads,
+    water: &'a Quads,
+    cache_dir: &'a Path,
+    out: &'a Path,
+}
+
+/// Level-2 grounds of one 2x2 group (row-major), with their lanes' raster.
+fn group_grounds(inputs: &Inputs, group: [(u32, u32); 4]) -> [Ground; 4] {
+    let mut terrain: Vec<&Placement> = group.iter()
+        .flat_map(|xy| inputs.terrain.get(xy).into_iter().flatten().copied()).collect();
+    terrain.sort_unstable_by_key(|p| p.pid);
+    terrain.dedup_by_key(|p| p.pid);
+    let looks = LookStore::default();
+    let (bins, materials) = if terrain.is_empty() {
+        (vec![Vec::new(); 4], Vec::new())
+    } else {
+        let (bins, materials, _) = render::prepare_block(&group, &terrain, inputs.cache_dir, &looks, &mut HashMap::new());
+        (bins, materials)
+    };
+    let mut grounds = bins.into_iter().zip(group).map(|(mut tris, (x, y))| {
+        let b = node_bounds(2, x, y);
+        let m = MARGIN_M;
+        let quads = inputs.water.near([b[0] - m, b[1] - m, b[2] + m, b[3] + m]);
+        tris.retain_mut(render::PTri::prepare_preview_ground);
+        let raster = render::rasterize(&tris, &materials, b[0], b[3]);
+        drop(tris);
+        let (rgb, heights) = ground_tile(&raster, inputs.fallback, &quads, b, Some(inputs.roads), ISLAND_GROUND_SCALE);
+        debug_assert_eq!(rgb.len(), SIDE * SIDE * 3);
+        let heights = heights.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+        Ground { rgb, heights }
+    });
+    std::array::from_fn(|_| grounds.next().unwrap())
+}
+
+fn children_of(x: u32, y: u32) -> [(u32, u32); 4] {
+    [(2 * x, 2 * y), (2 * x + 1, 2 * y), (2 * x, 2 * y + 1), (2 * x + 1, 2 * y + 1)]
+}
+
+/// Placements a node owns at `level`, gated by the level's lod bit.
+fn owned_at<'a>(inputs: &Inputs<'a>, level: usize, x: u32, y: u32) -> Vec<&'a Placement> {
+    let span = 1u32 << (2 - level);
+    let bit = [LOD_PARENT0, LOD_PARENT1, LOD_DETAIL][level];
+    let mut owned = Vec::new();
+    for cy in y * span..(y + 1) * span {
+        for cx in x * span..(x + 1) * span {
+            if let Some(list) = inputs.owned.get(&(cx, cy)) {
+                owned.extend(list.iter().copied().filter(|p| p.lod_mask & bit != 0));
+            }
+        }
+    }
+    owned
+}
+
+fn guid_count(inputs: &Inputs, level: usize, x: u32, y: u32) -> usize {
+    let span = 1u32 << (2 - level);
+    (y * span..(y + 1) * span)
+        .flat_map(|cy| (x * span..(x + 1) * span).map(move |cx| (cx, cy)))
+        .map(|xy| inputs.owned.get(&xy).map_or(0, Vec::len)).sum()
+}
+
+/// Bake one node and write its files; returns its manifest row.
+fn write_node(inputs: &Inputs, level: usize, (x, y): (u32, u32), ground: &Ground, children: bool) -> Result<serde_json::Value> {
+    let b = node_bounds(level, x, y);
+    let id = node_id(level, x, y);
+    let reach = scenery3d::CROWN_REACH;
+    let lanes = inputs.roads.lanes([b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach]);
+    let owned = owned_at(inputs, level, x, y);
+    let (ladder, budget): (&[LodSpec], usize) = match level {
+        0 => (&ROOT_LADDER, ROOT_BUDGET),
+        1 => (&PARENT1_LADDER, PARENT1_BUDGET),
+        _ => (&payload::DETAIL_LADDER, DETAIL_BUDGET),
+    };
+    let mut spec = ladder[0];
+    let mut baked = payload::bake(owned.iter().copied(), inputs.cache_dir, spec, b, BOUNDS, &lanes, transport_deck)?;
+    for &rung in &ladder[1..] {
+        if baked.triangles <= budget {
+            break;
+        }
+        spec = rung;
+        baked = payload::bake(owned.iter().copied(), inputs.cache_dir, spec, b, BOUNDS, &lanes, transport_deck)?;
+    }
+    let out = inputs.out;
+    write_packed(&out.join(format!("{id}.t3")), &baked.raw)?;
+    write_webp(&out.join(format!("{id}.webp")), &ground.rgb, SIDE, 90.0)?;
+    let height_bytes: Vec<u8> = ground.heights.iter().flat_map(|h| h.to_le_bytes()).collect();
+    write_packed(&out.join(format!("{id}.height")), &height_bytes)?;
+    let mut scenery = 0;
+    if level == 2 {
+        let instances = inputs.scenery.get(&(x, y)).map(Vec::as_slice).unwrap_or_default();
+        scenery = scenery3d::write(&out.join(format!("{id}.scenery")), instances, b, &height_bytes, &lanes)?.count;
+    }
+    Ok(serde_json::json!({
+        "id": id, "level": level, "xy": [x, y], "bounds": b, "children": children,
+        "triangles": baked.triangles, "submeshes": baked.submeshes,
+        "error_m": spec.geometric_error_m, "weld_m": spec.weld,
+        "guid_count": guid_count(inputs, level, x, y),
+        "baked_placements": owned.len(), "scenery": scenery,
+        "decal_triangles": baked.decal_triangles, "lane_triangles": baked.lane_triangles,
+        "skipped": baked.skipped_without_surfaces.len(),
+        "over_budget": baked.triangles > budget,
+        "top": baked.top_contributors,
+    }))
+}
+
+/// One root and, when `detail`, its whole subtree.
+fn bake_root(inputs: &Inputs, (rx, ry): (u32, u32), detail: bool) -> Result<Vec<serde_json::Value>> {
+    let l1 = children_of(rx, ry);
+    let parts: Vec<(Ground, Vec<serde_json::Value>)> = l1.as_slice().par_iter().map(|&(x1, y1)| -> std::result::Result<_, String> {
+        let l2 = children_of(x1, y1);
+        let grounds = group_grounds(inputs, l2);
+        let mut rows = Vec::new();
+        if detail {
+            for (&xy, ground) in l2.iter().zip(&grounds) {
+                rows.push(write_node(inputs, 2, xy, ground, false).map_err(|e| e.to_string())?);
+            }
+        }
+        let ground = downsample(std::array::from_fn(|i| &grounds[i]));
+        if detail {
+            rows.push(write_node(inputs, 1, (x1, y1), &ground, true).map_err(|e| e.to_string())?);
+        }
+        Ok((ground, rows))
+    }).collect::<std::result::Result<_, String>>().map_err(invalid)?;
+    let ground = downsample(std::array::from_fn(|i| &parts[i].0));
+    let mut rows = vec![write_node(inputs, 0, (rx, ry), &ground, detail)?];
+    rows.extend(parts.into_iter().flat_map(|(_, rows)| rows));
+    Ok(rows)
+}
+
+pub fn bake(regions: &[[f64; 4]]) -> Result<()> {
+    let start = Instant::now();
+    let table = placements::build_island(Path::new("library/area-cache"))?;
+    let recon = table.reconciliation.clone();
+    recon.check()?;
+    let scenery = scenery3d::load(&table.scenery)?;
+    let fallback = fallback()?;
+    let roads = Roads::load()?;
+    let water = Quads::load(Path::new("source/map-inputs/leonida-map/world-data/water_quads/water_quads.json"))?;
+    let out_dir = std::env::var_os("TURF_MAP3D_OUT").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("map3d/island"));
+    let out = out_dir.as_path();
+    fs::create_dir_all(out)?;
+    fs::write(out.join(".gdignore"), [])?;
+    let cache_dir = Path::new("build/map/cache");
+    println!("island: inputs loaded in {:.1}s", start.elapsed().as_secs_f64());
+
+    let mut present: HashMap<&str, bool> = HashMap::new();
+    let mut absent: BTreeSet<&str> = BTreeSet::new();
+    fn cached<'a>(p: &'a Placement, cache_dir: &Path, present: &mut HashMap<&'a str, bool>, absent: &mut BTreeSet<&'a str>) -> bool {
+        let ok = *present.entry(p.resource.as_str()).or_insert_with(|| cache_path(cache_dir, p).is_file());
+        if !ok {
+            absent.insert(p.resource.as_str());
+        }
+        ok
+    }
+    let mut check = |p| cached(p, cache_dir, &mut present, &mut absent);
+    let mut terrain: HashMap<(u32, u32), Vec<&Placement>> = HashMap::new();
+    for p in table.placements.iter().filter(|p| p.kind == Kind::Terrain) {
+        if television_set(p.position[0], p.position[1]) || !check(p) {
+            continue;
+        }
+        for xy in visible_tiles(p) {
+            terrain.entry(xy).or_default().push(p);
+        }
+    }
+    let mut owned: HashMap<(u32, u32), Vec<&Placement>> = HashMap::new();
+    let (mut excluded, mut outside) = (0usize, 0usize);
+    for p in &table.payload {
+        if television_set(p.position[0], p.position[1]) || p.member.starts_with("prefab_am_pylon_") {
+            excluded += 1;
+            continue;
+        }
+        match owner(p) {
+            Some(xy) => {
+                check(p);
+                owned.entry(xy).or_default().push(p);
+            }
+            None => outside += 1,
+        }
+    }
+    let owned_total: usize = owned.values().map(Vec::len).sum();
+    if owned_total + excluded + outside != table.payload.len() {
+        return Err(invalid("payload ownership does not sum").into());
+    }
+
+    let roots: Vec<(u32, u32)> = (0..root_rows()).flat_map(|y| (0..root_cols()).map(move |x| (x, y))).collect();
+    let detail: BTreeSet<(u32, u32)> = if regions.is_empty() {
+        roots.iter().copied().collect()
+    } else {
+        roots.iter().copied().filter(|&(x, y)| {
+            let b = node_bounds(0, x, y);
+            regions.iter().any(|r| r[0] < b[2] && r[2] > b[0] && r[1] < b[3] && r[3] > b[1])
+        }).collect()
+    };
+    let inputs = Inputs {
+        terrain, owned, scenery: &scenery, fallback: &fallback, roads: &roads, water: &water,
+        cache_dir, out,
+    };
+    println!("island: {} roots ({} with detail), {} owned payload placements, {} absent resources",
+        roots.len(), detail.len(), owned_total, absent.len());
+
+    // Detail roots first: they are the slow ones and the ones a region
+    // bake is for.
+    let mut order: Vec<(u32, u32)> = detail.iter().copied().collect();
+    order.extend(roots.iter().copied().filter(|r| !detail.contains(r)));
+    let done = AtomicUsize::new(0);
+    let failures = Mutex::new(Vec::new());
+    let rows: Vec<serde_json::Value> = order.par_iter().flat_map_iter(|&root| {
+        let result = bake_root(&inputs, root, detail.contains(&root)).map_err(|e| e.to_string());
+        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+        if n % 8 == 0 || n == order.len() {
+            println!("island: {n}/{} roots, {:.0}s", order.len(), start.elapsed().as_secs_f64());
+        }
+        match result {
+            Ok(rows) => rows,
+            Err(e) => {
+                failures.lock().unwrap().push(format!("{root:?}: {e}"));
+                Vec::new()
+            }
+        }
+    }).collect();
+    let failures = failures.into_inner().unwrap();
+    if !failures.is_empty() {
+        return Err(invalid(format!("{} roots failed: {}", failures.len(), failures.join("; "))).into());
+    }
+
+    let mut rows = rows;
+    rows.sort_by_key(|r| (r["level"].as_u64(), r["xy"][1].as_u64(), r["xy"][0].as_u64()));
+    let level = |l: u64| rows.iter().filter(move |r| r["level"].as_u64() == Some(l));
+    let sum = |l: u64, key: &str| level(l).filter_map(|r| r[key].as_u64()).sum::<u64>();
+    let root_tris = sum(0, "triangles") as usize;
+    let root_guids = sum(0, "guid_count") as usize;
+    let over: Vec<String> = rows.iter().filter(|r| r["over_budget"] == true)
+        .map(|r| format!("{}:{}", r["id"].as_str().unwrap_or(""), r["triangles"])).collect();
+    let structures: Vec<&Placement> = inputs.owned.values().flatten().copied()
+        .filter(|p| p.category == Category::Structure).collect();
+    println!("ISLAND NODES: L0 {} ({} tris, max {}), L1 {} ({} tris), L2 {} ({} tris, {} scenery)",
+        level(0).count(), root_tris, level(0).filter_map(|r| r["triangles"].as_u64()).max().unwrap_or(0),
+        level(1).count(), sum(1, "triangles"), level(2).count(), sum(2, "triangles"), sum(2, "scenery"));
+    println!("ISLAND GATES: recon {}/{} owned {} = roots {} (+{} tv/pylon, {} off-grid), structures {}, absent {}, over_budget {}, roots_tris {}/{}",
+        recon.sum(), recon.source, owned_total, root_guids, excluded, outside, structures.len(),
+        absent.len(), over.len(), root_tris, ROOTS_TOTAL_BUDGET);
+    if root_guids != owned_total {
+        return Err(invalid(format!("root coverage {root_guids} != owned {owned_total}")).into());
+    }
+    if root_tris > ROOTS_TOTAL_BUDGET {
+        return Err(invalid(format!("roots carry {root_tris} triangles > {ROOTS_TOTAL_BUDGET}")).into());
+    }
+    if !over.is_empty() {
+        return Err(invalid(format!("over budget: {}", over.join(", "))).into());
+    }
+
+    let mut recon_json = serde_json::to_value(&recon)?;
+    recon_json["validation"] = serde_json::json!({
+        "owned_total": owned_total, "root_guids": root_guids, "tv_or_pylon_excluded": excluded,
+        "off_grid": outside, "absent_resources": absent.iter().collect::<Vec<_>>(),
+    });
+    fs::write(out.join("reconciliation.json"), serde_json::to_vec_pretty(&recon_json)?)?;
+    let manifest = serde_json::json!({
+        "format_version": FORMAT_VERSION, "baker_version": payload::BAKER_VERSION,
+        "grid_bounds": BOUNDS, "node_metres": NODE_M,
+        "root_cols": root_cols(), "root_rows": root_rows(),
+        "ground_side": SIDE, "ground_gutter": GUTTER, "height_side": HEIGHT_SIDE,
+        "sun": render::SUN, "ocean_rgb": style::WATER_DEEP,
+        "regions": regions, "nodes": rows,
+        "reconciliation": "reconciliation.json",
+        "game_build": {"levels_size": table.archive_size, "levels_mtime": table.archive_mtime},
+    });
+    let temp = out.join("manifest.tmp");
+    fs::write(&temp, serde_json::to_vec(&manifest)?)?;
+    fs::rename(temp, out.join("manifest.json"))?;
+    let bytes = fs::read_dir(out)?.try_fold(0u64, |sum, f| Ok::<_, std::io::Error>(sum + f?.metadata()?.len()))?;
+    println!("ISLAND BAKE: {} nodes, {bytes} bytes in {}, {:.1}s", manifest["nodes"].as_array().map_or(0, Vec::len),
+        out.display(), start.elapsed().as_secs_f64());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roots_cover_grid() {
+        let last = node_bounds(0, root_cols() - 1, root_rows() - 1);
+        assert!(last[2] >= grid::EAST && last[1] <= grid::SOUTH);
+        assert_eq!(node_bounds(2, 3, 5), grid::bounds(ZMAX, 3, 5));
+    }
+
+    #[test]
+    fn parent_heights_decimate_children() {
+        let child = |v: f32| Ground { rgb: vec![0; SIDE * SIDE * 3], heights: (0..HEIGHT_SIDE * HEIGHT_SIDE).map(|i| v + i as f32).collect() };
+        let c = [child(0.0), child(1e5), child(2e5), child(3e5)];
+        let h = decimate_heights([&c[0], &c[1], &c[2], &c[3]]);
+        assert_eq!(h[0], 0.0);
+        assert_eq!(h[63], 126.0); // child 0, column 126
+        assert_eq!(h[64], 1e5); // shared edge: east child's column 0
+        assert_eq!(h[65], 1e5 + 2.0);
+        assert_eq!(h[HEIGHT_SIDE * HEIGHT_SIDE - 1], 3e5 + (HEIGHT_SIDE * HEIGHT_SIDE - 1) as f32);
+    }
+}

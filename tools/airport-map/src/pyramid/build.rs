@@ -310,6 +310,38 @@ fn write_pick(path: &Path, h: &[u16], id: &[u32]) -> Result<u64> {
     Ok(8 + packed.len() as u64)
 }
 
+/// `--map-ingest <game-dir> <sixng.exe> <sixng-work> <build-dir> <ids.txt> [--batch n]`:
+/// pull an explicit list of resources (one `levels.rpf@offset` per line, e.g.
+/// the island bake's absent list) into the mesh cache. Writes
+/// `<build-dir>/ingest-failures.json` with every resource that did not land.
+pub fn cmd_ingest(args: &[PathBuf]) -> Result<()> {
+    if args.len() < 5 {
+        return Err(invalid("Usage: --map-ingest <game-dir> <sixng.exe> <sixng-work> <build-dir> <ids.txt> [--batch n]").into());
+    }
+    let (game, sixng, work, build) = (&args[0], &args[1], &args[2], &args[3]);
+    let opt = parse_options(&args[5..])?;
+    let needed: BTreeSet<String> = fs::read_to_string(&args[4])?
+        .lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect();
+    let textures = TexCache::open(&build.join("texavg.json"))?;
+    let cache_dir = build.join("cache");
+    let mut report = Vec::new();
+    let (reduced, mut failures) = ingest(&needed, &cache_dir, &build.join("sixng"), &textures, sixng, game, work, opt.batch, &mut report)?;
+    // Anything still not a current cache file failed, reported or not.
+    let reported: BTreeSet<String> = failures.iter().map(|f| f.0.clone()).collect();
+    for id in &needed {
+        let off = id.rsplit_once('@').map_or(id.as_str(), |(_, o)| o);
+        if super::cache::version(&cache_dir.join(format!("{off}.tmc"))) != Some(*b"TMC3") && !reported.contains(id) {
+            failures.push((id.clone(), "not in cache after ingest".to_owned()));
+        }
+    }
+    fs::write(build.join("ingest-failures.json"), serde_json::to_vec_pretty(&failures)?)?;
+    for note in &report {
+        println!("note: {note}");
+    }
+    println!("INGEST: {} listed, {} reduced, {} failed", needed.len(), reduced, failures.len());
+    Ok(())
+}
+
 pub fn cmd_build(args: &[PathBuf]) -> Result<()> {
     if args.len() < 5 {
         return Err(invalid("Usage: --map-build <area-cache> <game-dir> <sixng.exe> <sixng-work> <build-dir> [--region w,s,e,n] [--min-reach m] [--batch n] [--quality q] [--no-ingest]").into());

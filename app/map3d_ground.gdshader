@@ -7,13 +7,28 @@ uniform float night = 0.0;
 // the coarse overview does, so the sea has one tone across both layers.
 uniform vec4 ocean : source_color;
 uniform vec4 deep_water : source_color;
+/// Level cross-fade from the stream: positive draws the arriving dither
+/// pattern, negative its complement for a node on its way out.
+instance uniform float fade = 1.0;
+
+float level_dither(vec2 frag) {
+	return fract(52.9829189 * fract(dot(frag, vec2(0.06711056, 0.00583715))));
+}
 varying vec2 world_xz;
 
 void vertex() {
 	world_xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+	// A leaving ground stays whole, just under the arriving one, so the
+	// dither never shows through to the sky.
+	if (fade < 0.0) {
+		VERTEX.y -= 0.4;
+	}
 }
 
 void fragment() {
+	if (fade >= 0.0 && level_dither(FRAGCOORD.xy) >= fade) {
+		discard;
+	}
 	vec3 colour = texture(ground, UV).rgb;
 	// The generated ground palette reserves cool blue-green for water.
 	// Its blue-to-red contrast falls as water shallows toward the shore.

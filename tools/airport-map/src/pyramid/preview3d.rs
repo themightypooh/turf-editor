@@ -63,6 +63,13 @@ pub fn build(args: &[PathBuf]) -> Result<()> {
         return match world_args {
             [] => super::world3d::render_island(&[]),
             [flag, rest @ ..] if flag.as_os_str() == "--payload" => payload_regions(rest),
+            [flag, rest @ ..] if flag.as_os_str() == "--tree" => {
+                if rest.len() % 2 != 0 || !rest.chunks_exact(2).all(|r| r[0].as_os_str() == "--region") {
+                    return Err(invalid("Usage: --map-3d --island --tree [--region west,south,east,north]...").into());
+                }
+                let bounds = rest.chunks_exact(2).map(|r| parse_region(&r[1])).collect::<Result<Vec<_>>>()?;
+                super::island::bake(&bounds)
+            }
             [flag] if flag.as_os_str() == "--repack" => super::world3d::repack_island(),
             [flag, region, out, rest @ ..] if flag.as_os_str() == "--placement-check" && rest.len() <= 1 => {
                 let ppm = match rest.first() {

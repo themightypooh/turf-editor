@@ -62,6 +62,8 @@ func _run_probe(args: PackedStringArray) -> void:
 		printerr("turf-probe: compile failed %s" % path)
 		get_tree().quit(3)
 		return
+	# The root is still adding children during _ready: start the probe a frame later.
+	await get_tree().process_frame
 	var probe = script.new()
 	if probe is Node:
 		add_child(probe)

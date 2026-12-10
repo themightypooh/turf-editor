@@ -18,9 +18,8 @@ static func data_root() -> String:
 				_root = beside
 	return _root
 
-const TileStream := preload("res://app/map3d_stream.gd")
+const TileStream := preload("res://app/map3d_quadtree.gd")
 const BuildingShader := preload("res://app/map3d_blocks.gdshader")
-const NightLights := preload("res://app/map3d_night.gd")
 const MAX_ZOOM := 8.0
 const DETAIL_FOV := 28.0
 const CLOSE_FOV := 17.0
@@ -48,7 +47,6 @@ var _ocean: Color
 var _sun_vector: Vector3
 var _clock_text: Label
 var _plan := false
-var _night_lights: Node3D
 var _viewport_size := Vector2.ZERO
 var _origin := Vector2.ZERO   # game metres, north positive
 var _default_heading := -23.0
@@ -77,15 +75,13 @@ func _ready() -> void:
 	if not manifest is Dictionary:
 		push_error("Build the selected map3d assets first.")
 		return
-	if island and int(manifest.get("format_version", -1)) != 3:
-		# No dual streaming path: the v3 stream refuses old island data
-		# outright instead of half-loading it. Rebake to format_version 3.
-		push_error("Island map data is manifest format_version %s; this build needs format_version 3 (rebake the island)." % str(manifest.get("format_version", "missing")))
+	if island and int(manifest.get("format_version", -1)) != 4:
+		push_error("Island map data is manifest format_version %s; this build needs format_version 4 (rebake the island with --tree)." % str(manifest.get("format_version", "missing")))
 		return
 	if not island and int(manifest.get("version", -1)) != 1:
 		push_error("Build the selected map3d assets first.")
 		return
-	var bounds: Array = manifest.bounds
+	var bounds: Array = manifest.grid_bounds if island else manifest.bounds
 	_origin = Vector2((bounds[0] + bounds[2]) * 0.5, (bounds[1] + bounds[3]) * 0.5)
 	_pitch = sin(deg_to_rad(55.0)) if island else float(manifest.pitch_scale)
 	_next_pitch = _pitch
@@ -103,12 +99,9 @@ func _ready() -> void:
 		_building_style = ShaderMaterial.new()
 		_building_style.shader = BuildingShader
 		var data_dir := data_root().path_join("island")
-		if not _stream.setup(data_dir, manifest, _origin, _building_style):
-			push_error("Could not load the 3D island overview.")
+		if not _stream.setup(data_dir, manifest, _origin, [_building_style, _building_style, _building_style]):
+			push_error("Could not load the 3D island map.")
 			return
-		_night_lights = NightLights.new()
-		add_child(_night_lights)
-		_night_lights.setup(data_dir.path_join("night-lights.json"), Vector2(float(bounds[0]) - _origin.x, _origin.y - float(bounds[3])))
 	elif not _load_airport(manifest, blocks_material):
 		return
 
@@ -255,7 +248,6 @@ func set_hour(hour: float) -> void:
 	_building_style.set_shader_parameter("sun_dir", _sun.global_transform.basis.z)
 	_building_style.set_shader_parameter("fill", 0.07 * daylight)
 	_stream.set_night(night, ocean)
-	_night_lights.set_amount(night)
 	if _clock_text != null:
 		var minutes := roundi(hour * 60.0)
 		_clock_text.text = "%02d:%02d" % [minutes / 60, minutes % 60]
@@ -314,7 +306,6 @@ func _process(delta: float) -> void:
 		_update_camera()
 	if _stream != null:
 		_stream.update_view(_center, _zoom, view_size)
-		_night_lights.update_view(_center, _zoom, view_size)
 		_update_loading_bar(delta)
 
 

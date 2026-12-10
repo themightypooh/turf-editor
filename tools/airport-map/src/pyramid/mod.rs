@@ -7,6 +7,7 @@ pub mod cache;
 mod clay3d;
 pub mod glbx;
 pub mod grid;
+mod island;
 pub mod placements;
 pub mod preview3d;
 pub mod render;
