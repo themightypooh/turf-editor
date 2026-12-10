@@ -19,14 +19,14 @@ const KALAGA := Vector2(-3347.831, 6783.876)
 const KEY_LENTO := Vector2(-2086.140, -5681.410)
 const ISLAND_SHOTS := [
 	["island-overview", -23.0, 0.043, Vector2.INF],
-	["downtown", -23.0, 2.0, DOWNTOWN],
-	["downtown-close", -23.0, 6.0, DOWNTOWN],
-	["airport", -23.0, 2.0, AIRPORT],
-	["seashell", -23.0, 2.0, SEASHELL],
+	["downtown", 0.0, 2.0, DOWNTOWN],
+	["downtown-close", 0.0, 6.0, DOWNTOWN],
+	["airport", 0.0, 2.0, AIRPORT],
+	["seashell", 0.0, 2.0, SEASHELL],
 	["seashell-67", 67.0, 2.0, SEASHELL],
-	["seashell-close", -23.0, 6.0, Vector2(1850.0, 500.0)],
-	["mount-kalaga", -23.0, 2.0, KALAGA],
-	["key-lento", -23.0, 2.0, KEY_LENTO],
+	["seashell-close", 0.0, 6.0, Vector2(1850.0, 500.0)],
+	["mount-kalaga", 0.0, 2.0, KALAGA],
+	["key-lento", 0.0, 2.0, KEY_LENTO],
 ]
 ## Every expected ground tile and block set must arrive within this time.
 const SETTLE_MS := 15000
@@ -80,7 +80,12 @@ func run() -> void:
 	if map.island:
 		_viewport = viewport
 		_map = map
-		quit(await _capture_island(output))
+		if args.has("--time-check"):
+			quit(await _capture_time(output))
+		elif args.has("--plan-check"):
+			quit(await _capture_plan(output))
+		else:
+			quit(await _capture_island(output, args.has("--region-check")))
 		return
 
 	var gpu_samples: PackedFloat64Array = []
@@ -152,7 +157,62 @@ func _travel(heading: float, zoom: float, game_center: Vector2, frames: int) -> 
 		await _frame()
 
 
-func _capture_island(output: String) -> int:
+func _capture_plan(output: String) -> int:
+	_map.set_plan_view(true)
+	for shot in [["key-lento-plan", Vector2(-2138.0, -5519.0), 4.2],
+		["seashell-plan", Vector2(1850.0, 500.0), 6.0]]:
+		_map.show_view(0.0, shot[2], shot[1])
+		var start := Time.get_ticks_msec()
+		await _frame()
+		await _frame()
+		while not _settled() and Time.get_ticks_msec() - start < SETTLE_MS:
+			await _frame()
+		if not _settled():
+			return 1
+		for i in 14:
+			await _frame()
+		if _viewport.get_texture().get_image().save_png(output.path_join(shot[0] + ".png")) != OK:
+			return 1
+	return 0
+
+
+func _capture_time(output: String) -> int:
+	RenderingServer.viewport_set_measure_render_time(_viewport.get_viewport_rid(), true)
+	_map.show_view(0.0, 2.0, SEASHELL)
+	var start := Time.get_ticks_msec()
+	await _frame()
+	await _frame()
+	while not _settled() and Time.get_ticks_msec() - start < SETTLE_MS:
+		await _frame()
+	if not _settled():
+		return 1
+	for i in 12:
+		await _frame()
+	var shore := Rect2i(1200, 80, 200, 840)
+	var before := _viewport.get_texture().get_image().get_region(shore).get_data()
+	await create_timer(0.48).timeout
+	await _frame()
+	var after := _viewport.get_texture().get_image().get_region(shore).get_data()
+	var changed := 0
+	for i in range(0, before.size(), 16):
+		if absi(int(before[i]) - int(after[i])) > 1:
+			changed += 1
+	print("ISLAND SHORE changed sampled channels in stationary camera ", changed)
+	if changed < 8:
+		printerr("Could not observe the shoreline animation")
+		return 1
+	for shot in [["seashell-dusk", 18.25], ["seashell-night", 0.0]]:
+		_map.set_hour(shot[1])
+		var first := _gpu.size()
+		for i in 38:
+			await _frame()
+		print("ISLAND %s GPU ms " % shot[0], _stats(_gpu.slice(first)))
+		if _viewport.get_texture().get_image().save_png(output.path_join(shot[0] + ".png")) != OK:
+			return 1
+	return 0
+
+
+func _capture_island(output: String, region_check: bool) -> int:
 	RenderingServer.viewport_set_measure_render_time(_viewport.get_viewport_rid(), true)
 	_map._stream.measure_loads = true
 	var failed := false
@@ -162,12 +222,15 @@ func _capture_island(output: String) -> int:
 		printerr("Overview loaded detailed tiles before zooming in")
 		failed = true
 	# Zoom from the whole island to Seashell, then pan to downtown, as a user would.
-	await _travel(-23.0, 2.0, SEASHELL, 150)
-	await _travel(-23.0, 2.0, DOWNTOWN, 180)
-	await _travel(-23.0, 0.043, DOWNTOWN, 90)
+	if not region_check:
+		await _travel(-23.0, 2.0, SEASHELL, 150)
+		await _travel(-23.0, 2.0, DOWNTOWN, 180)
+		await _travel(-23.0, 0.043, DOWNTOWN, 90)
 	var travel_frames := _frames.duplicate()
 	print("ISLAND TRAVEL frame ms ", _stats(travel_frames))
 	for shot in ISLAND_SHOTS:
+		if region_check and shot[0] in ["downtown", "downtown-close", "airport"]:
+			continue
 		_map.show_view(shot[1], shot[2], shot[3])
 		var start := Time.get_ticks_msec()
 		await _frame()
@@ -188,8 +251,10 @@ func _capture_island(output: String) -> int:
 		if shot[2] < 0.7 and r[1] != 0:
 			printerr("%s kept %d detailed tiles at overview zoom" % [shot[0], r[1]])
 			failed = true
+		var first_gpu := _gpu.size()
 		for i in 24:
 			await _frame()
+		print("ISLAND SHOT %s settled GPU ms " % shot[0], _stats(_gpu.slice(first_gpu)))
 		var image := _viewport.get_texture().get_image()
 		if image == null or image.is_empty() or image.save_png(output.path_join(shot[0] + ".png")) != OK:
 			printerr("Could not capture ", shot[0])

@@ -17,7 +17,7 @@ static func webp(path: String) -> Image:
 	return image
 
 
-static func terrain(heights: PackedFloat32Array, cols: int, rows: int, step: float) -> Array:
+static func terrain(heights: PackedFloat32Array, cols: int, rows: int, step: float, uv_padding := 0.0, compact := false) -> Array:
 	if heights.size() != cols * rows:
 		return []
 	var vertices := PackedVector3Array()
@@ -27,7 +27,8 @@ static func terrain(heights: PackedFloat32Array, cols: int, rows: int, step: flo
 	vertices.resize(cols * rows)
 	normals.resize(cols * rows)
 	uv.resize(cols * rows)
-	indices.resize(6 * (cols - 1) * (rows - 1))
+	if not compact:
+		indices.resize(6 * (cols - 1) * (rows - 1))
 	var written := 0
 	for y in rows:
 		var north := maxi(0, y - 1) * cols
@@ -38,8 +39,8 @@ static func terrain(heights: PackedFloat32Array, cols: int, rows: int, step: flo
 			var dz := heights[south + x] - heights[north + x]
 			vertices[i] = Vector3(x * step, heights[i], y * step)
 			normals[i] = Vector3(-dx, 2.0 * step, -dz).normalized()
-			uv[i] = Vector2(float(x) / (cols - 1), float(y) / (rows - 1))
-			if x == cols - 1 or y == rows - 1:
+			uv[i] = Vector2.ONE * uv_padding + Vector2(float(x) / (cols - 1), float(y) / (rows - 1)) * (1.0 - 2.0 * uv_padding)
+			if compact or x == cols - 1 or y == rows - 1:
 				continue
 			indices[written] = i
 			indices[written + 1] = i + 1
@@ -53,8 +54,39 @@ static func terrain(heights: PackedFloat32Array, cols: int, rows: int, step: flo
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_TEX_UV] = uv
-	arrays[Mesh.ARRAY_INDEX] = indices
+	arrays[Mesh.ARRAY_INDEX] = _compact_ground_indices(cols, rows) if compact else indices
 	return arrays
+
+
+## Coalesce 2×2 cells in the interior. Edge fans retain the full-resolution
+## seam vertices so adjacent tiles still share the same boundary profile.
+static func _compact_ground_indices(cols: int, rows: int) -> PackedInt32Array:
+	var indices := PackedInt32Array()
+	for y in range(0, rows - 1, 2):
+		for x in range(0, cols - 1, 2):
+			var a := y * cols + x
+			var b := a + 2
+			var c := a + 2 * cols
+			var d := c + 2
+			if x > 0 and y > 0 and x < cols - 3 and y < rows - 3:
+				indices.append_array([a, b, c, b, d, c])
+				continue
+			var rim := PackedInt32Array([a])
+			if y == 0:
+				rim.append(a + 1)
+			rim.append(b)
+			if x == cols - 3:
+				rim.append(b + cols)
+			rim.append(d)
+			if y == rows - 3:
+				rim.append(c + 1)
+			rim.append(c)
+			if x == 0:
+				rim.append(a + cols)
+			var center := a + cols + 1
+			for i in rim.size():
+				indices.append_array([center, rim[i], rim[(i + 1) % rim.size()]])
+	return indices
 
 
 ## Triangles [first, first + triangles) of a block mesh; all of them by default.
@@ -88,16 +120,6 @@ static func blocks(raw: PackedByteArray, first := 0, triangles := -1) -> Array:
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_COLOR] = colours
 	return arrays
-
-
-static func material(image: Image) -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = ImageTexture.create_from_image(image)
-	# Keep street paint and curbs crisp at the oblique camera angle.
-	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	mat.roughness = 1.0
-	mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-	return mat
 
 
 static func instance(arrays: Array, mat: Material) -> MeshInstance3D:

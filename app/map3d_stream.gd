@@ -5,6 +5,8 @@
 extends Node3D
 
 const MeshData := preload("res://app/map3d_mesh.gd")
+const Scenery := preload("res://app/map3d_scenery.gd")
+const GroundShader := preload("res://app/map3d_ground.gdshader")
 const MAX_TILES := 28
 const MAX_JOBS := 4
 const RESIDENT_BUDGET := 160 * 1024 * 1024
@@ -24,6 +26,8 @@ render_mode specular_disabled;
 uniform sampler2D overview : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2D resident : filter_nearest, repeat_disable;
 uniform vec2 mask_size = vec2(1.0);
+uniform vec4 ocean : source_color;
+uniform vec4 deep_water : source_color;
 // A detailed tile hides the coarse surface, except a 2 m lip along any edge
 // whose neighbour is still coarse, which closes depth cracks at the seam.
 const float LIP = 2.0 / 256.0;
@@ -49,7 +53,10 @@ void fragment() {
 			discard;
 		}
 	}
-	ALBEDO = texture(overview, UV).rgb;
+	vec3 colour = texture(overview, UV).rgb;
+	float deep = 1.0 - smoothstep(0.008, 0.038, distance(colour, deep_water.rgb));
+	ALBEDO = colour * (1.0 - deep);
+	EMISSION = ocean.rgb * deep;
 	ROUGHNESS = 1.0;
 }
 """
@@ -75,6 +82,12 @@ var _corner := Vector2.ZERO
 var _side := 129
 var _step := 2.0
 var _tile_size := 256.0
+var _ground_gutter := 0
+var _terrain_triangles := 0
+var _scenery := Scenery.new()
+var _overview_material: ShaderMaterial
+var _night := 0.0
+var _full_canopy := false
 var _next_update := 0
 var _previous_center := Vector2.INF
 var _previous_zoom := 0.0
@@ -102,6 +115,8 @@ func setup(path: String, manifest: Dictionary, origin: Vector2, building_materia
 	_side = int(manifest.height_side)
 	_step = float(manifest.height_step)
 	_tile_size = float(manifest.tile_metres)
+	_ground_gutter = int(manifest.get("ground_gutter", 0))
+	_terrain_triangles = MeshData._compact_ground_indices(_side, _side).size() / 3
 	var b: Array = manifest.bounds
 	_corner = Vector2(float(b[0]) - origin.x, origin.y - float(b[3]))
 	for tile: Dictionary in manifest.tiles:
@@ -131,23 +146,45 @@ func setup(path: String, manifest: Dictionary, origin: Vector2, building_materia
 	material.set_shader_parameter("overview", ImageTexture.create_from_image(image))
 	material.set_shader_parameter("resident", _mask)
 	material.set_shader_parameter("mask_size", Vector2(_atlas.get_width(), _atlas.get_height()))
+	var ocean: Array = manifest.ocean_rgb
+	var deep_water := Color8(ocean[0], ocean[1], ocean[2])
+	material.set_shader_parameter("deep_water", deep_water)
+	material.set_shader_parameter("ocean", deep_water)
+	_overview_material = material
 	var instance := MeshData.instance(arrays, material)
-	instance.position = Vector3(_corner.x, 0.0, _corner.y)
+	instance.position = Vector3(_corner.x, -0.16, _corner.y)
 	add_child(instance)
 	return true
+
+
+func set_night(night: float, ocean: Color) -> void:
+	_night = night
+	_overview_material.set_shader_parameter("ocean", ocean)
+	_scenery.set_night(night)
+	for node: Node3D in _loaded.values():
+		var ground := node.get_child(0) as MeshInstance3D
+		ground.material_override.set_shader_parameter("night", night)
 
 
 ## Coarse ground height in metres under a plane point; 0 without data.
 func ground_height(point: Vector2) -> float:
 	if _overview_heights.is_empty():
 		return 0.0
-	var grid := (point - _corner) / _overview_step
-	var x := clampi(roundi(grid.x), 0, _overview_cols - 1)
-	var y := clampi(roundi(grid.y), 0, _overview_rows - 1)
-	return _overview_heights[y * _overview_cols + x]
+	var grid := ((point - _corner) / _overview_step).clamp(Vector2.ZERO, Vector2(_overview_cols - 1, _overview_rows - 1))
+	var x := floori(grid.x)
+	var y := floori(grid.y)
+	var nx := mini(x + 1, _overview_cols - 1)
+	var ny := mini(y + 1, _overview_rows - 1)
+	var top := lerpf(_overview_heights[y * _overview_cols + x], _overview_heights[y * _overview_cols + nx], grid.x - x)
+	var bottom := lerpf(_overview_heights[ny * _overview_cols + x], _overview_heights[ny * _overview_cols + nx], grid.x - x)
+	return lerpf(top, bottom, grid.y - y)
 
 
 func update_view(center: Vector2, zoom: float, viewport_size: Vector2) -> void:
+	var full := zoom >= 3.0
+	if full != _full_canopy:
+		_full_canopy = full
+		Scenery.display_detail(get_tree(), full)
 	var now := Time.get_ticks_usec()
 	var moved := center.distance_squared_to(_previous_center) >= 24.0 * 24.0
 	var resized := viewport_size != _previous_viewport
@@ -244,13 +281,23 @@ func _decode(xy: Vector2i, tile: Dictionary, part: int) -> void:
 	var image: Image = null
 	var terrain := []
 	var blocks := []
+	var scenery := []
 	if part & PART_TERRAIN:
 		var heights := MeshData.read_packed(_path.path_join(tile.height), 4 * _side * _side).to_float32_array()
 		image = MeshData.webp(_path.path_join(tile.ground))
 		if image != null:
 			image.generate_mipmaps()
-		terrain = MeshData.terrain(heights, _side, _side, _step)
+		var pad := 0.0 if image == null else float(_ground_gutter) / image.get_width()
+		terrain = MeshData.terrain(heights, _side, _side, _step, pad, true)
 		valid = image != null and not terrain.is_empty()
+		var count := int(tile.get("scenery_count", 0))
+		if count > 0:
+			var length := count * Scenery.STRIDE
+			var raw := MeshData.read_packed(_path.path_join(tile.scenery), length)
+			if raw.size() == length:
+				scenery = Scenery.decode(raw)
+			if scenery.is_empty():
+				push_warning("Could not read scenery for 3D tile %s" % str(xy))
 	if part & PART_BLOCKS:
 		var block_triangles := int(tile.roof_triangles) + int(tile.wall_triangles)
 		var raw := MeshData.read_packed(_path.path_join(tile.blocks), block_triangles * 48)
@@ -260,7 +307,7 @@ func _decode(xy: Vector2i, tile: Dictionary, part: int) -> void:
 		valid = valid and (block_triangles == 0 or (not blocks.is_empty() and not blocks.any(func(a: Array) -> bool: return a.is_empty())))
 
 	_result_lock.lock()
-	_results.append([xy, part, valid, image, terrain, blocks])
+	_results.append([xy, part, valid, image, terrain, blocks, scenery])
 	_result_lock.unlock()
 
 
@@ -289,7 +336,12 @@ func _upload_one() -> void:
 		var node := Node3D.new()
 		var at := _corner + Vector2(xy) * _tile_size
 		node.position = Vector3(at.x, 0.0, at.y)
-		node.add_child(MeshData.instance(result[4], MeshData.material(result[3])))
+		var material := ShaderMaterial.new()
+		material.shader = GroundShader
+		material.set_shader_parameter("ground", ImageTexture.create_from_image(result[3]))
+		material.set_shader_parameter("night", _night)
+		node.add_child(MeshData.instance(result[4], material))
+		_scenery.attach(result[6], node, _full_canopy)
 		add_child(node)
 		_loaded[xy] = node
 		_atlas.set_pixel(xy.x, xy.y, Color.WHITE)
@@ -342,7 +394,7 @@ func residency() -> Array:
 
 
 func resident_triangles() -> Array:
-	var terrain := _loaded.size() * 2 * (_side - 1) * (_side - 1)
+	var terrain := _loaded.size() * _terrain_triangles
 	var roofs := 0
 	var walls := 0
 	for xy in _blocks_loaded:
