@@ -118,6 +118,15 @@ fn root(parents: &mut [usize], mut i: usize) -> usize {
     i
 }
 
+/// A long thin face: longest edge at least four weld cells, narrower than one.
+fn slender(face: [Point; 3], weld: f64) -> bool {
+    let edge = |a: Point, b: Point| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+    let longest = edge(face[0], face[1]).max(edge(face[1], face[2])).max(edge(face[2], face[0]));
+    let n = normal(&face);
+    let width = n[0].hypot(n[1]).hypot(n[2]) / longest.max(1e-9);
+    longest >= 4.0 * weld && width < weld
+}
+
 /// Welds one placed member to the LOD grid and appends its faces to the
 /// submesh byte runs (block format, converted by `godot_layout` later).
 #[allow(clippy::too_many_arguments)]
@@ -152,8 +161,14 @@ fn place(
         }
         // Glass keeps its exact shape on detail rungs: welding thin window
         // strips on curved facades deleted most of them (jagged, dotted glass).
-        let exact = layer == LAYER_GLASS && spec.min_face_area < PARENT1.min_face_area;
-        let keys = t.map(|i| if exact { glass_key(points[i as usize]) } else { key(points[i as usize]) });
+        // Slender members (poles, crane and scaffold tubes, cables) fit inside
+        // one weld cell across, so the weld collapses them: keep them exact too.
+        // Only the faces the weld would delete are rescued; the rest weld as before.
+        let fine = spec.min_face_area < PARENT1.min_face_area;
+        let welded_keys = t.map(|i| key(points[i as usize]));
+        let collapsed = welded_keys[0] == welded_keys[1] || welded_keys[1] == welded_keys[2] || welded_keys[0] == welded_keys[2];
+        let exact = fine && (layer == LAYER_GLASS || (collapsed && slender(t.map(|i| points[i as usize]), spec.weld)));
+        let keys = if exact { t.map(|i| glass_key(points[i as usize])) } else { welded_keys };
         if keys[0] == keys[1] || keys[1] == keys[2] || keys[0] == keys[2] {
             continue;
         }

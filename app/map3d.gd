@@ -65,6 +65,8 @@ var _clock_text: Label
 var _plan := false
 var _viewport_size := Vector2.ZERO
 var _origin := Vector2.ZERO   # game metres, north positive
+var _press_at := Vector2.ZERO
+const PINS_FILE := "user://map_pins.txt"
 var _default_heading := -23.0
 var _pitch := 0.68
 var _next_pitch := 0.68
@@ -362,6 +364,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				_next_pitch = sin(clampf(elevation, deg_to_rad(35.0), deg_to_rad(81.0)))
 		elif event.button_mask & (MOUSE_BUTTON_MASK_RIGHT | MOUSE_BUTTON_MASK_MIDDLE):
 			_next_center -= _plane_offset(event.relative, _next_zoom)
+	elif event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		# A click without a drag drops a pin and logs its view ray, so a spot
+		# seen on screen can be traced back to the placements under it.
+		if event.pressed:
+			_press_at = event.position
+		elif event.position.distance_to(_press_at) < 4.0:
+			_drop_pin(event.position, event.button_index == MOUSE_BUTTON_LEFT)
 	elif event is InputEventMouseButton and event.pressed:
 		if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			var factor := 1.2 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.2
@@ -369,6 +378,33 @@ func _unhandled_input(event: InputEvent) -> void:
 			var before := _plane_offset(cursor, _next_zoom)
 			_next_zoom = clampf(_next_zoom * factor, min_zoom, MAX_ZOOM)
 			_next_center += before - _plane_offset(cursor, _next_zoom)
+
+
+func _drop_pin(screen: Vector2, left: bool) -> void:
+	var origin := _camera.project_ray_origin(screen)
+	var direction := _camera.project_ray_normal(screen)
+	var game := func(p: Vector3) -> Vector3: return Vector3(p.x + _origin.x, _origin.y - p.z, p.y)
+	var o: Vector3 = game.call(origin)
+	var d := Vector3(direction.x, -direction.z, direction.y)
+	var ground := o + d * (-o.z / d.z) if absf(d.z) > 0.0001 else o
+	var file := FileAccess.open(PINS_FILE, FileAccess.READ_WRITE if FileAccess.file_exists(PINS_FILE) else FileAccess.WRITE)
+	if file != null:
+		file.seek_end()
+		file.store_line("%s origin %.2f %.2f %.2f dir %.5f %.5f %.5f ground %.1f %.1f" % [
+			"L" if left else "R", o.x, o.y, o.z, d.x, d.y, d.z, ground.x, ground.y])
+	var pin := MeshInstance3D.new()
+	var shape := CylinderMesh.new()
+	shape.top_radius = 1.5
+	shape.bottom_radius = 0.2
+	shape.height = 60.0
+	var paint := StandardMaterial3D.new()
+	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	paint.albedo_color = Color(1, 0.1, 0.1) if left else Color(0.1, 0.4, 1)
+	shape.material = paint
+	pin.mesh = shape
+	add_child(pin)
+	var hit := origin + direction * (-origin.y / direction.y) if absf(direction.y) > 0.0001 else origin
+	pin.position = hit + Vector3.UP * 30.0
 
 
 func _detail_fov(zoom: float) -> float:

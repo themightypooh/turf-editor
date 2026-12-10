@@ -39,7 +39,7 @@ const INNER: usize = TILE_PX * ISLAND_GROUND_SCALE;
 const GUTTER: usize = GROUND_GUTTER * ISLAND_GROUND_SCALE;
 const SIDE: usize = INNER + 2 * GUTTER;
 const HEIGHT_SIDE: usize = 129;
-const DETAIL_BUDGET: usize = 1_200_000;
+const DETAIL_BUDGET: usize = 1_600_000;
 const PARENT1_BUDGET: usize = 600_000;
 const ROOT_BUDGET: usize = 120_000;
 /// Every root is resident for the life of the view.
@@ -215,10 +215,13 @@ fn write_node(inputs: &Inputs, level: usize, (x, y): (u32, u32), ground: &Ground
         1 => (&PARENT1_LADDER, PARENT1_BUDGET),
         _ => (&payload::DETAIL_LADDER, DETAIL_BUDGET),
     };
+    // Detail rungs keep glass exact, so welding harder never shrinks it:
+    // only opaque + road decide the rung there, or glass coarsens the walls.
+    let shaped = |b: &payload::Payload| if level == 2 { b.triangles - b.submeshes[1] } else { b.triangles };
     let mut spec = ladder[0];
     let mut baked = payload::bake(owned.iter().copied(), inputs.cache_dir, spec, b, BOUNDS, &lanes, transport_deck)?;
     for &rung in &ladder[1..] {
-        if baked.triangles <= budget {
+        if shaped(&baked) <= budget {
             break;
         }
         spec = rung;
@@ -242,7 +245,7 @@ fn write_node(inputs: &Inputs, level: usize, (x, y): (u32, u32), ground: &Ground
         "baked_placements": owned.len(), "scenery": scenery,
         "decal_triangles": baked.decal_triangles, "lane_triangles": baked.lane_triangles,
         "skipped": baked.skipped_without_surfaces.len(),
-        "over_budget": baked.triangles > budget,
+        "over_budget": shaped(&baked) > budget,
         "top": baked.top_contributors,
     }))
 }

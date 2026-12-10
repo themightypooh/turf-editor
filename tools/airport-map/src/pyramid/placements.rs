@@ -101,6 +101,13 @@ pub const LOD_DETAIL: u8 = 0b001;
 pub const LOD_PARENT1: u8 = 0b010;
 pub const LOD_PARENT0: u8 = 0b100;
 
+/// Interior shells the game parks high in the sky (an interior's outside
+/// box, a cave's lightbox): baked, they float as windowless boxes over the
+/// city. The same names at ground level (bunkers) are real exteriors.
+pub fn is_sky_shell(name: &str, z: f64) -> bool {
+    z > 40.0 && (name.contains("_exterior") || name.contains("_lightbox"))
+}
+
 /// Category + LOD mask for one named record. Pure: scenery diversion and
 /// model/duplicate checks adjust the result in `build_table`.
 pub fn classify(name: &str, kind: &str, scope: &str, reach: f64) -> (Category, u8) {
@@ -460,7 +467,10 @@ fn build_table(cache: &Path, min_reach: f64, include_scenery: bool) -> Result<Ta
                 continue;
             };
             let reach = reaches.get(&key).copied().unwrap_or(0.0) * r.scale[0].abs().max(r.scale[1].abs());
-            let (category, mut lod_mask) = classify(name, &r.kind, &r.scope, reach);
+            let (mut category, mut lod_mask) = classify(name, &r.kind, &r.scope, reach);
+            if is_sky_shell(name, r.position[2]) {
+                (category, lod_mask) = (Category::Fakeint, 0);
+            }
             let interior = category == Category::InteriorLandmark;
             let rotation = world_rotation(r.rotation, !interior);
             let guid = r.guid.trim_start_matches("0x").to_lowercase();
@@ -639,6 +649,9 @@ mod tests {
         assert_eq!(classify("light_street", e.0, e.1, 5.0), (Category::Light, 0));
         assert_eq!(classify("vfx_smoke", e.0, e.1, 5.0), (Category::Vfx, 0));
         assert_eq!(classify("dn_fakeint_a", e.0, e.1, 20.0), (Category::Fakeint, 0));
+        assert!(is_sky_shell("dn_31_jason_exterior", 250.0));
+        assert!(is_sky_shell("fh_shl_07_cave_lightbox", 89.0));
+        assert!(!is_sky_shell("fh_sdf_02_bunker_exterior", 7.0));
         assert_eq!(classify("dn_tower_proxy", e.0, e.1, 20.0), (Category::Proxy, 0));
         assert_eq!(classify("dn_tower_lod", e.0, e.1, 20.0), (Category::Lod, 0));
         assert_eq!(classify("veh_car", e.0, e.1, 3.0), (Category::Veh, 0));
