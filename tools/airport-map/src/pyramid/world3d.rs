@@ -21,8 +21,20 @@ pub fn fallback() -> Result<Fallback> {
 }
 
 pub fn roof_detail(p: &Placement) -> bool {
-    p.kind == Kind::Structure && p.member.split('_')
-        .any(|part| matches!(part, "dtl" | "dtls" | "detail" | "details"))
+    p.kind == Kind::Structure && (p.member.split('_')
+        .any(|part| matches!(part, "dtl" | "dtls" | "detail" | "details")) || animated_detail(p))
+}
+
+fn animated_detail(p: &Placement) -> bool {
+    p.member.contains("_led_anim_") || p.member.split('_').any(|part| matches!(part, "roofdtl" | "roofdetail"))
+}
+
+pub(super) fn transport_deck(p: &Placement) -> bool {
+    let name = p.member.as_str();
+    p.kind == Kind::Structure
+        && (name.contains("_road_") && name.contains("_fw_2layer_") || name.starts_with("dn_fw_") && name.contains("_block_"))
+        && !["railing", "decals", "_mb", "_support", "_collision"].iter().any(|x| name.contains(x))
+        && !roof_detail(p)
 }
 
 /// Thin overhead and surface clutter (power cables, wiring, ropes, cloth,
@@ -111,7 +123,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::time::Instant;
 
-const WORLD_VERSION: u32 = 15;
+const WORLD_VERSION: u32 = 16;
 const OVERVIEW_STEP: usize = 64;
 
 #[derive(Default)]
@@ -200,6 +212,22 @@ pub fn render_island(regions: &[[f64; 4]]) -> Result<()> {
     };
     done.retain(|xy, _| tiles.contains_key(xy));
     let mut journal = fs::OpenOptions::new().append(true).create(true).open(checkpoint)?;
+    if WORLD_VERSION == 16 {
+        // Only ownership tiles for the freeway decks and discarded façade
+        // layers changed. Geometry and paint elsewhere match v15 exactly.
+        let changed: HashSet<_> = table.placements.iter()
+            .filter(|p| transport_deck(p) || animated_detail(p)).filter_map(owner).collect();
+        let previous = read_checkpoint(checkpoint, out, &signature.replacen("16/", "15/", 1))?;
+        for (xy,row) in previous {
+            if tiles.contains_key(&xy) && !changed.contains(&xy) && !done.contains_key(&xy) {
+                serde_json::to_writer(&mut journal, &(&signature, &row))?;
+                journal.write_all(b"
+")?;
+                done.insert(xy,row);
+            }
+        }
+        journal.flush()?;
+    }
     let mut groups = BTreeMap::new();
     for (&xy, job) in &tiles {
         if !done.contains_key(&xy) {
@@ -235,8 +263,18 @@ pub fn render_island(regions: &[[f64; 4]]) -> Result<()> {
                 if let Some(row) = reusable_geometry.get(&xy) {
                     return Ok((xy, row.clone()));
                 }
-                let (mesh, roofs, walls, skipped) =
-                    building_tile(job.blocks.iter().copied(), cache_dir, b, BOUNDS, false, Some((&fallback, &quads)))?;
+                let (decks, structures): (Vec<_>, Vec<_>) =
+                    job.blocks.iter().copied().partition(|p| transport_deck(p));
+                let terrain = Some((&fallback, quads.as_slice()));
+                let (mesh, roofs, walls, mut skipped) =
+                    building_tile(structures.into_iter(), cache_dir, b, BOUNDS, false, terrain)?;
+                let (deck_mesh, deck_roofs, deck_walls, deck_skipped) =
+                    building_tile(decks.into_iter(), cache_dir, b, BOUNDS, false, terrain)?;
+                skipped.extend(deck_skipped);
+                let deck_file = format!("{name}.decks");
+                if !deck_mesh.is_empty() {
+                    write_packed(&out.join(&deck_file), &deck_mesh)?;
+                }
                 let height_file = format!("{name}.height");
                 let mesh_file = format!("{name}.mesh");
                 let scenery_file = format!("{name}.scenery");
@@ -250,6 +288,8 @@ pub fn render_island(regions: &[[f64; 4]]) -> Result<()> {
                     "xy": [x, y], "bounds": b, "ground": texture, "height": height_file,
                     "blocks": if mesh.is_empty() { "" } else { &mesh_file },
                     "roof_triangles": roofs, "wall_triangles": walls,
+                    "decks": if deck_mesh.is_empty() { "" } else { &deck_file },
+                    "deck_triangles": deck_roofs + deck_walls,
                     "scenery": if scenery_count == 0 { "" } else { &scenery_file },
                     "scenery_count": scenery_count,
                     "skipped_without_surfaces": skipped,
@@ -293,8 +333,8 @@ pub fn render_island(regions: &[[f64; 4]]) -> Result<()> {
     let bytes = fs::read_dir(out)?.try_fold(0, |sum, file| Ok::<_, std::io::Error>(sum + file?.metadata()?.len()))?;
     println!("MAP-3D ISLAND: {} tiles, {} roof and {} wall triangles on disk, {bytes} bytes, {:.2}s",
         tiles.len(), count("roof_triangles"), count("wall_triangles"), start.elapsed().as_secs_f64());
-    println!("MAP-3D COVERAGE: {} absent resources, {} unresolved ground members, {} scenery instances",
-        absent.len(), missing_ground.len(), count("scenery_count"));
+    println!("MAP-3D COVERAGE: {} absent resources, {} unresolved ground members, {} scenery instances, {} freeway deck triangles",
+        absent.len(), missing_ground.len(), count("scenery_count"), count("deck_triangles"));
     Ok(())
 }
 
@@ -314,7 +354,8 @@ fn read_checkpoint(path: &Path, out: &Path, key: &str)
             continue;
         }
         let has_file = |field| row[field].as_str().is_some_and(|file| file.is_empty() || out.join(file).is_file());
-        if has_file("ground") && has_file("height") && has_file("blocks") && has_file("scenery") {
+        if has_file("ground") && has_file("height") && has_file("blocks") && has_file("scenery")
+            && (row.get("decks").is_none() || has_file("decks")) {
             let xy = (row["xy"][0].as_u64().unwrap_or(0) as u32, row["xy"][1].as_u64().unwrap_or(0) as u32);
             done.insert(xy, row);
         }

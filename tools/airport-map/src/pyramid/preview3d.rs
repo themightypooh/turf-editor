@@ -406,7 +406,8 @@ pub(super) fn building_tile<'a>(
         let keep = keep_roofs(&faces);
         if let Some((fallback, water)) = terrain {
             let retained = faces.iter().zip(keep).filter_map(|(&(face, _, _), keep)| keep.then_some(face));
-            let [r, w] = super::proxy3d::build(retained, base, p.position, fallback, water, &mut vertices, bounds, clip);
+            let [r, w] = super::proxy3d::build(retained, base, p.position, fallback, water, &mut vertices, bounds, clip,
+                super::world3d::transport_deck(p));
             roofs += r;
             walls += w;
             continue;

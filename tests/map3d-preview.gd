@@ -240,8 +240,8 @@ func _capture_island(output: String, region_check: bool) -> int:
 		var r: Array = _map._stream.residency()
 		var t: Array = _map._stream.resident_triangles()
 		var settle_ms := Time.get_ticks_msec() - start
-		print("ISLAND SHOT %s: ground %d/%d, blocks %d/%d, %d ms; triangles terrain %d roofs %d walls %d" %
-			[shot[0], r[1], r[0], r[3], r[2], settle_ms, t[0], t[1], t[2]])
+		print("ISLAND SHOT %s: ground %d/%d, blocks %d/%d, %d ms; triangles terrain %d roofs %d walls %d decks %d" %
+			[shot[0], r[1], r[0], r[3], r[2], settle_ms, t[0], t[1], t[2], t[3]])
 		if not _settled():
 			printerr("%s did not finish streaming within %d ms" % [shot[0], SETTLE_MS])
 			failed = true

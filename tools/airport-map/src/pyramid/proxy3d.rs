@@ -42,7 +42,7 @@ fn edge_at(a: Point, b: Point, y: f64) -> Point {
 
 /// Slice contours into trapezoids by winding. Internal seams cancel, and
 /// holes remain open even when several roof wings share one plane.
-fn deck(edges: Edges, out: &mut Vec<u8>, bounds: [f64; 4], clip: [f64; 4]) -> usize {
+fn deck(edges: Edges, out: &mut Vec<u8>, bounds: [f64; 4], clip: [f64; 4], colour: [u8; 3]) -> usize {
     let mut segments: Vec<_> = contour(edges).filter_map(|(a,b)| {
         let (y0, y1) = (key(a)[1], key(b)[1]);
         if y0 == y1 { None }
@@ -66,10 +66,10 @@ fn deck(edges: Edges, out: &mut Vec<u8>, bounds: [f64; 4], clip: [f64; 4]) -> us
         let b0 = edge_at(r0,r1,y0);
         let b1 = edge_at(r0,r1,y1);
         if b0[0] - a0[0] > 0.002 {
-            triangles += append_face(out, [a0,b0,b1], [ROOF; 3], bounds, clip);
+            triangles += append_face(out, [a0,b0,b1], [colour; 3], bounds, clip);
         }
         if b1[0] - a1[0] > 0.002 {
-            triangles += append_face(out, [a0,b1,a1], [ROOF; 3], bounds, clip);
+            triangles += append_face(out, [a0,b1,a1], [colour; 3], bounds, clip);
         }
     };
     for band in cuts.windows(2) {
@@ -116,7 +116,10 @@ fn deck(edges: Edges, out: &mut Vec<u8>, bounds: [f64; 4], clip: [f64; 4]) -> us
 pub(super) fn build(
     faces: impl Iterator<Item = Face>, base: f64, origin: Point,
     terrain: &Fallback, water: &[&WaterQuad], out: &mut Vec<u8>, bounds: [f64; 4], clip: [f64; 4],
+    freeway: bool,
 ) -> [usize; 2] {
+    let roof_colour = if freeway { [105, 116, 121] } else { ROOF };
+    let base_colour = if freeway { [116, 126, 128] } else { BASE };
     let mut planes: BTreeMap<Key, Edges> = BTreeMap::new();
     let mut exterior = Edges::new();
     let mut seen = HashSet::new();
@@ -142,7 +145,7 @@ pub(super) fn build(
             insert_edge(&mut exterior,a,b);
         }
     }
-    let roofs = planes.into_values().map(|edges| deck(edges, out, bounds, clip)).sum();
+    let roofs = planes.into_values().map(|edges| deck(edges, out, bounds, clip, roof_colour)).sum();
     let exterior: Vec<_> = contour(exterior).collect();
     let mut under: BTreeMap<_, Vec<(Point, Point)>> = BTreeMap::new();
     let xy = |p: Point| { let k = key(p); [k[0],k[1]] };
@@ -152,7 +155,10 @@ pub(super) fn build(
         }
         under.entry((xy(a),xy(b))).or_default().push((a,b));
     }
-    let foot = |[x,y,_]: Point| {
+    let foot = |[x,y,z]: Point| {
+        if freeway {
+            return (z - 1.35).max(base - 0.05);
+        }
         if water.iter().any(|q| q.covers(x,y) && f64::from(q.z) > base - 0.25) {
             return base;
         }
@@ -169,7 +175,7 @@ pub(super) fn build(
             .map(|(c,d)| if start < end { (c,d) } else { (d,c) })
             .filter(|(c,d)| c[2] < a[2] - 0.025 && d[2] < b[2] - 0.025)
             .max_by(|(c,_),(d,_)| c[2].total_cmp(&d[2]));
-        let (za,zb,shade) = below.map_or_else(|| (foot(a),foot(b),BASE), |(c,d)| (c[2],d[2],WALL));
+        let (za,zb,shade) = below.map_or_else(|| (foot(a),foot(b),base_colour), |(c,d)| (c[2],d[2],WALL));
         let fa = [a[0],a[1],za.min(a[2])];
         let fb = [b[0],b[1],zb.min(b[2])];
         let am = [a[0],a[1],(fa[2]+2.3).min(a[2])];
@@ -207,7 +213,7 @@ mod tests {
         }
         let mut bytes = Vec::new();
         let bounds = [0.0,0.0,10.0,10.0];
-        let triangles = deck(edges, &mut bytes, bounds, bounds);
+        let triangles = deck(edges, &mut bytes, bounds, bounds, ROOF);
         assert_eq!(bytes.len(), triangles * 48);
         let area: f32 = bytes.chunks_exact(48).map(|face| {
             let xy = |i| f32::from_le_bytes(face[i..i+4].try_into().unwrap());

@@ -247,6 +247,8 @@ func _prioritize(center: Vector2, zoom: float, viewport_size: Vector2) -> void:
 	for xy in _ordered:
 		_wanted[xy] = true
 	var block_budget := resident_budget - TERRAIN_BYTES * _ordered.size()
+	for xy in _ordered:
+		block_budget -= int(_tiles[xy].get("deck_triangles", 0)) * BLOCK_BYTES_PER_TRIANGLE
 	var block_bytes := 0
 	for xy in _ordered:
 		var bytes := _block_bytes(xy)
@@ -271,7 +273,7 @@ func _prioritize(center: Vector2, zoom: float, viewport_size: Vector2) -> void:
 
 func _block_bytes(xy: Vector2i) -> int:
 	var tile: Dictionary = _tiles[xy]
-	if String(tile.blocks).is_empty():
+	if String(tile.get("blocks", "")).is_empty():
 		return 0
 	return BLOCK_BYTES_PER_TRIANGLE * (int(tile.roof_triangles) + int(tile.wall_triangles))
 
@@ -282,6 +284,7 @@ func _decode(xy: Vector2i, tile: Dictionary, part: int) -> void:
 	var terrain := []
 	var blocks := []
 	var scenery := []
+	var decks := []
 	if part & PART_TERRAIN:
 		var heights := MeshData.read_packed(_path.path_join(tile.height), 4 * _side * _side).to_float32_array()
 		image = MeshData.webp(_path.path_join(tile.ground))
@@ -290,6 +293,12 @@ func _decode(xy: Vector2i, tile: Dictionary, part: int) -> void:
 		var pad := 0.0 if image == null else float(_ground_gutter) / image.get_width()
 		terrain = MeshData.terrain(heights, _side, _side, _step, pad, true)
 		valid = image != null and not terrain.is_empty()
+		var deck_triangles := int(tile.get("deck_triangles", 0))
+		if deck_triangles > 0:
+			var length := deck_triangles * 48
+			var raw := MeshData.read_packed(_path.path_join(tile.decks), length)
+			decks = MeshData.blocks(raw)
+			valid = valid and not decks.is_empty()
 		var count := int(tile.get("scenery_count", 0))
 		if count > 0:
 			var length := count * Scenery.STRIDE
@@ -307,7 +316,7 @@ func _decode(xy: Vector2i, tile: Dictionary, part: int) -> void:
 		valid = valid and (block_triangles == 0 or (not blocks.is_empty() and not blocks.any(func(a: Array) -> bool: return a.is_empty())))
 
 	_result_lock.lock()
-	_results.append([xy, part, valid, image, terrain, blocks, scenery])
+	_results.append([xy, part, valid, image, terrain, blocks, scenery, decks])
 	_result_lock.unlock()
 
 
@@ -342,6 +351,8 @@ func _upload_one() -> void:
 		material.set_shader_parameter("night", _night)
 		node.add_child(MeshData.instance(result[4], material))
 		_scenery.attach(result[6], node, _full_canopy)
+		if not result[7].is_empty():
+			node.add_child(MeshData.instance(result[7], _blocks_material))
 		add_child(node)
 		_loaded[xy] = node
 		_atlas.set_pixel(xy.x, xy.y, Color.WHITE)
@@ -397,10 +408,13 @@ func resident_triangles() -> Array:
 	var terrain := _loaded.size() * _terrain_triangles
 	var roofs := 0
 	var walls := 0
+	var decks := 0
+	for xy in _loaded:
+		decks += int(_tiles[xy].get("deck_triangles", 0))
 	for xy in _blocks_loaded:
 		roofs += int(_tiles[xy].roof_triangles)
 		walls += int(_tiles[xy].wall_triangles)
-	return [terrain, roofs, walls]
+	return [terrain, roofs, walls, decks]
 
 
 func _exit_tree() -> void:
