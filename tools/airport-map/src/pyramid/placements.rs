@@ -437,6 +437,10 @@ fn build_table(cache: &Path, min_reach: f64, include_scenery: bool) -> Result<Ta
         .collect();
     cells.sort();
     let mut stats: BTreeMap<&str, usize> = BTreeMap::new();
+    // Sky shells dropped, by name: (records, lowest elevation). Logged so a
+    // bake shows exactly what the rule removed, and a real building above
+    // 40 m with an `_exterior` name would stand out.
+    let mut sky_shells: BTreeMap<String, (usize, f64)> = BTreeMap::new();
     let mut recon = Reconciliation::default();
     let mut seen = HashSet::new();
     let mut seen_payload = HashSet::new();
@@ -470,6 +474,9 @@ fn build_table(cache: &Path, min_reach: f64, include_scenery: bool) -> Result<Ta
             let (mut category, mut lod_mask) = classify(name, &r.kind, &r.scope, reach);
             if is_sky_shell(name, r.position[2]) {
                 (category, lod_mask) = (Category::Fakeint, 0);
+                let entry = sky_shells.entry(name.clone()).or_insert((0, f64::INFINITY));
+                entry.0 += 1;
+                entry.1 = entry.1.min(r.position[2]);
             }
             let interior = category == Category::InteriorLandmark;
             let rotation = world_rotation(r.rotation, !interior);
@@ -588,6 +595,12 @@ fn build_table(cache: &Path, min_reach: f64, include_scenery: bool) -> Result<Ta
     for (k, v) in &stats {
         println!("placements: {k} = {v}");
     }
+    println!(
+        "placements: sky shells excluded = {} records, {} names: {}",
+        sky_shells.values().map(|v| v.0).sum::<usize>(),
+        sky_shells.len(),
+        sky_shells.iter().map(|(n, (c, z))| format!("{n} x{c} (lowest z {z:.0})")).collect::<Vec<_>>().join(", ")
+    );
     println!(
         "placements: reconciliation source={} sum={} payload={} scenery_diverted={}",
         recon.source, recon.sum(), payload.len(), recon.scenery_diverted

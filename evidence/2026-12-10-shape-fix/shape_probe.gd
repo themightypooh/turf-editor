@@ -21,6 +21,11 @@ const VIEWS := [
 	["downtown_z6_s", 180.0, 6.0, Vector2(-475.27, -293.47), 35.0],
 	["downtown_z6_w", 270.0, 6.0, Vector2(-475.27, -293.47), 35.0],
 	["downtown_z2", 0.0, 2.0, Vector2(-475.27, -293.47), 55.0],
+	# Task 1 (Duet, 2026-12-10): the two pinned sky shells, the glass tower.
+	["shell_downtown_z4", 0.0, 4.0, Vector2(-240.0, -195.0), 45.0],
+	["shell_marina_z4", 0.0, 4.0, Vector2(-669.0, -123.0), 45.0],
+	["glass_tower_z6", 0.0, 6.0, Vector2(-31.0, -918.0), 40.0],
+	["glass_tower_z6_w", 270.0, 6.0, Vector2(-31.0, -918.0), 40.0],
 ]
 
 func _say(m: String) -> void:
