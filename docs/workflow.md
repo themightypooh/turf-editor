@@ -64,6 +64,12 @@ Small 40 x 40 m, Medium 80 x 80 m, Large 160 x 160 m, Huge 300 x 300 m, each wit
 No "Find a spot" step and no search box on the map picker: you click the map to put the square
 there. No coordinate readout either. What is left to choose is the size, then Open area.
 
+Every size option shows its cost up front: thing count, disk size and how long it takes to open
+(mockup figures: Small ~45 MB / ~5 s, Medium ~180 MB / ~15 s, Large ~650 MB / ~45 s,
+Huge ~1.8 GB / ~2 min). The summary above Open area repeats it for the square where it is now.
+The real numbers come from the index for that spot (`AreaIndex.count_near`, plus per-model sizes
+and a measured load rate), not fixed per size.
+
 ## Open UI/UX questions
 
 - Editor layout: which panels are on screen and where
