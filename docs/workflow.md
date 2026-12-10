@@ -26,6 +26,24 @@ resize (240 to 520 px), and the height is remembered (`user://turf_ui.cfg`, `[dr
 the same key the old editor used). The bar's text is 20 px instead of the old 12 px.
 Built in `app/editor_ui.gd`; checked by `tests/ui-strip-bare-check.gd --phase bare`.
 
+### Editor layout: rethought from scratch
+
+None of the old pieces (top bar, Outliner, tool pill, Inspector card) come back as they were.
+The parked code is reference only. Every on-screen piece gets redesigned from what the user
+actually does in an area.
+
+### Home screen: two big centred buttons
+
+The first screen shows two big buttons in the middle: **New room** and **Open map** (the map
+area picker). The grid of saved-scene tiles goes. Saved work is reached through an **Open**
+button instead of being laid out as tiles.
+
+- **Open...** is a third, smaller button under the two big ones. It pops up a big-text list of
+  saved rooms and areas (name, last edited), newest first. Double-click or Open loads one.
+- **New room** asks for a name in a big box (pre-filled "Room 1"). Enter opens a plain empty
+  room in 3D with the Asset Browser ready. Shape and size are changed later, inside the editor.
+  (Before, it silently made `building-N` and dropped you into the footprint drawing tool.)
+
 ## Open UI/UX questions
 
 - Editor layout: which panels are on screen and where
