@@ -44,6 +44,23 @@ button instead of being laid out as tiles.
   room in 3D with the Asset Browser ready. Shape and size are changed later, inside the editor.
   (Before, it silently made `building-N` and dropped you into the footprint drawing tool.)
 
+### Home screen look: variant A, side by side (picked 2026-12-10)
+
+From the mockups (claude.ai/artifact/9u6x17C1NrQapYaNTrCsgb, board "Home A"): logo and TURF on top,
+New room and Open map as two equal 400 x 280 tiles side by side (big pink icon, 36 px label, one
+20 px line under it), a smaller Open... button under them, and the game folder as one quiet 18 px
+line at the bottom with a Change link. Open... and New room open centred popups with big text.
+
+### Map pick: a square, and the loader loads that square
+
+The map showed a circle, but the loader keeps whole objects that poke into it, so what loads is a
+ragged blob. The pick becomes a **square** on the map, and the loader loads the same square:
+everything whose middle is inside it, with buildings that cross the edge loaded whole (the map says
+so under the size choice). Sizes are named in words with the square's side:
+Small 40 x 40 m, Medium 80 x 80 m, Large 160 x 160 m, Huge 300 x 300 m, each with its thing count.
+(Loader change in `app/area.gd` `load_near` / `count_near` and the outline in `app/area_open.gd`
+`_Map._draw`: not built yet.)
+
 ## Open UI/UX questions
 
 - Editor layout: which panels are on screen and where
