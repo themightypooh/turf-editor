@@ -20,6 +20,7 @@ use super::placements::{self, Category, Kind, LOD_DETAIL, LOD_PARENT0, LOD_PAREN
 use super::preview3d::{GROUND_GUTTER, ISLAND_GROUND_SCALE, cache_path, ground_tile, write_packed};
 use super::render::{self, LookStore, MARGIN_M, style};
 use super::roads3d::Roads;
+use super::prof;
 use super::scenery3d;
 use super::water::Quads;
 use super::world3d::{BOUNDS, fallback, television_set, transport_deck, visible_tiles};
@@ -147,7 +148,9 @@ struct Inputs<'a> {
     water: &'a Quads,
     cache_dir: &'a Path,
     out: &'a Path,
+    looks: &'a LookStore,
 }
+
 
 /// Level-2 grounds of one 2x2 group (row-major), with their lanes' raster.
 fn group_grounds(inputs: &Inputs, group: [(u32, u32); 4]) -> [Ground; 4] {
@@ -155,11 +158,10 @@ fn group_grounds(inputs: &Inputs, group: [(u32, u32); 4]) -> [Ground; 4] {
         .flat_map(|xy| inputs.terrain.get(xy).into_iter().flatten().copied()).collect();
     terrain.sort_unstable_by_key(|p| p.pid);
     terrain.dedup_by_key(|p| p.pid);
-    let looks = LookStore::default();
     let (bins, materials) = if terrain.is_empty() {
         (vec![Vec::new(); 4], Vec::new())
     } else {
-        let (bins, materials, _) = render::prepare_block(&group, &terrain, inputs.cache_dir, &looks, &mut HashMap::new());
+        let (bins, materials, _) = prof::time(0, || render::prepare_block(&group, &terrain, inputs.cache_dir, inputs.looks, &mut HashMap::new()));
         (bins, materials)
     };
     let mut grounds = bins.into_iter().zip(group).map(|(mut tris, (x, y))| {
@@ -167,9 +169,9 @@ fn group_grounds(inputs: &Inputs, group: [(u32, u32); 4]) -> [Ground; 4] {
         let m = MARGIN_M;
         let quads = inputs.water.near([b[0] - m, b[1] - m, b[2] + m, b[3] + m]);
         tris.retain_mut(render::PTri::prepare_preview_ground);
-        let raster = render::rasterize(&tris, &materials, b[0], b[3]);
+        let raster = prof::time(1, || render::rasterize(&tris, &materials, b[0], b[3]));
         drop(tris);
-        let (rgb, heights) = ground_tile(&raster, inputs.fallback, &quads, b, Some(inputs.roads), ISLAND_GROUND_SCALE);
+        let (rgb, heights) = prof::time(2, || ground_tile(&raster, inputs.fallback, &quads, b, Some(inputs.roads), ISLAND_GROUND_SCALE));
         debug_assert_eq!(rgb.len(), SIDE * SIDE * 3);
         let heights = heights.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
         Ground { rgb, heights }
@@ -204,11 +206,11 @@ fn guid_count(inputs: &Inputs, level: usize, x: u32, y: u32) -> usize {
 }
 
 /// Bake one node and write its files; returns its manifest row.
-fn write_node(inputs: &Inputs, level: usize, (x, y): (u32, u32), ground: &Ground, children: bool) -> Result<serde_json::Value> {
+fn write_node(inputs: &Inputs, meshes: &mut payload::Meshes, level: usize, (x, y): (u32, u32), ground: &Ground, children: bool) -> Result<serde_json::Value> {
     let b = node_bounds(level, x, y);
     let id = node_id(level, x, y);
     let reach = scenery3d::CROWN_REACH;
-    let lanes = inputs.roads.lanes([b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach]);
+    let lanes = prof::time(11, || inputs.roads.lanes([b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach]));
     let owned = owned_at(inputs, level, x, y);
     let (ladder, budget): (&[LodSpec], usize) = match level {
         0 => (&ROOT_LADDER, ROOT_BUDGET),
@@ -219,23 +221,23 @@ fn write_node(inputs: &Inputs, level: usize, (x, y): (u32, u32), ground: &Ground
     // only opaque + road decide the rung there, or glass coarsens the walls.
     let shaped = |b: &payload::Payload| if level == 2 { b.triangles - b.submeshes[1] } else { b.triangles };
     let mut spec = ladder[0];
-    let mut baked = payload::bake(owned.iter().copied(), inputs.cache_dir, spec, b, BOUNDS, &lanes, transport_deck)?;
+    let mut baked = prof::time(4, || payload::bake(owned.iter().copied(), inputs.cache_dir, meshes, spec, b, BOUNDS, &lanes, transport_deck))?;
     for &rung in &ladder[1..] {
         if shaped(&baked) <= budget {
             break;
         }
         spec = rung;
-        baked = payload::bake(owned.iter().copied(), inputs.cache_dir, spec, b, BOUNDS, &lanes, transport_deck)?;
+        baked = prof::time(5, || payload::bake(owned.iter().copied(), inputs.cache_dir, meshes, spec, b, BOUNDS, &lanes, transport_deck))?;
     }
     let out = inputs.out;
-    write_packed(&out.join(format!("{id}.t3")), &baked.raw)?;
-    write_webp(&out.join(format!("{id}.webp")), &ground.rgb, SIDE, 90.0)?;
+    prof::time(7, || write_packed(&out.join(format!("{id}.t3")), &baked.raw))?;
+    prof::time(8, || write_webp(&out.join(format!("{id}.webp")), &ground.rgb, SIDE, 90.0))?;
     let height_bytes: Vec<u8> = ground.heights.iter().flat_map(|h| h.to_le_bytes()).collect();
-    write_packed(&out.join(format!("{id}.height")), &height_bytes)?;
+    prof::time(9, || write_packed(&out.join(format!("{id}.height")), &height_bytes))?;
     let mut scenery = 0;
     if level == 2 {
         let instances = inputs.scenery.get(&(x, y)).map(Vec::as_slice).unwrap_or_default();
-        scenery = scenery3d::write(&out.join(format!("{id}.scenery")), instances, b, &height_bytes, &lanes)?.count;
+        scenery = prof::time(10, || scenery3d::write(&out.join(format!("{id}.scenery")), instances, b, &height_bytes, &lanes))?.count;
     }
     Ok(serde_json::json!({
         "id": id, "level": level, "xy": [x, y], "bounds": b, "children": children,
@@ -257,19 +259,22 @@ fn bake_root(inputs: &Inputs, (rx, ry): (u32, u32), detail: bool) -> Result<Vec<
         let l2 = children_of(x1, y1);
         let grounds = group_grounds(inputs, l2);
         let mut rows = Vec::new();
+        // One thread bakes the group's four tiles and their parent, which
+        // mostly own the same props.
+        let mut meshes = payload::Meshes::new();
         if detail {
             for (&xy, ground) in l2.iter().zip(&grounds) {
-                rows.push(write_node(inputs, 2, xy, ground, false).map_err(|e| e.to_string())?);
+                rows.push(write_node(inputs, &mut meshes, 2, xy, ground, false).map_err(|e| e.to_string())?);
             }
         }
-        let ground = downsample(std::array::from_fn(|i| &grounds[i]));
+        let ground = prof::time(3, || downsample(std::array::from_fn(|i| &grounds[i])));
         if detail {
-            rows.push(write_node(inputs, 1, (x1, y1), &ground, true).map_err(|e| e.to_string())?);
+            rows.push(write_node(inputs, &mut meshes, 1, (x1, y1), &ground, true).map_err(|e| e.to_string())?);
         }
         Ok((ground, rows))
     }).collect::<std::result::Result<_, String>>().map_err(invalid)?;
-    let ground = downsample(std::array::from_fn(|i| &parts[i].0));
-    let mut rows = vec![write_node(inputs, 0, (rx, ry), &ground, detail)?];
+    let ground = prof::time(3, || downsample(std::array::from_fn(|i| &parts[i].0)));
+    let mut rows = vec![write_node(inputs, &mut payload::Meshes::new(), 0, (rx, ry), &ground, detail)?];
     rows.extend(parts.into_iter().flat_map(|(_, rows)| rows));
     Ok(rows)
 }
@@ -338,16 +343,21 @@ pub fn bake(regions: &[[f64; 4]]) -> Result<()> {
             regions.iter().any(|r| r[0] < b[2] && r[2] > b[0] && r[1] < b[3] && r[3] > b[1])
         }).collect()
     };
+    let looks = LookStore::default();
     let inputs = Inputs {
         terrain, owned, scenery: &scenery, fallback: &fallback, roads: &roads, water: &water,
-        cache_dir, out,
+        cache_dir, out, looks: &looks,
     };
     println!("island: {} roots ({} with detail), {} owned payload placements, {} absent resources",
         roots.len(), detail.len(), owned_total, absent.len());
 
-    // Detail roots first: they are the slow ones and the ones a region
-    // bake is for.
+    // Detail roots first, heaviest first: they are the slow ones and the
+    // ones a region bake is for, and a heavy root started last would run
+    // on alone. Rows are sorted below, so the order changes no output.
     let mut order: Vec<(u32, u32)> = detail.iter().copied().collect();
+    order.sort_by_key(|&(x, y)| std::cmp::Reverse(guid_count(&inputs, 0, x, y)));
+    prof::note(&format!("detail roots own {} of {} payload placements",
+        order.iter().map(|&(x, y)| guid_count(&inputs, 0, x, y)).sum::<usize>(), owned_total));
     order.extend(roots.iter().copied().filter(|r| !detail.contains(r)));
     let done = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
@@ -416,6 +426,7 @@ pub fn bake(regions: &[[f64; 4]]) -> Result<()> {
     fs::write(&temp, serde_json::to_vec(&manifest)?)?;
     fs::rename(temp, out.join("manifest.json"))?;
     let bytes = fs::read_dir(out)?.try_fold(0u64, |sum, f| Ok::<_, std::io::Error>(sum + f?.metadata()?.len()))?;
+    prof::report(start.elapsed().as_secs_f64());
     println!("ISLAND BAKE: {} nodes, {bytes} bytes in {}, {:.1}s", manifest["nodes"].as_array().map_or(0, Vec::len),
         out.display(), start.elapsed().as_secs_f64());
     Ok(())

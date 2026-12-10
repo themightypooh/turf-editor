@@ -1,4 +1,4 @@
-﻿# HANDOFF - turf-editor map3d island CLEAN REBUILD - 2026-12-10
+# HANDOFF - turf-editor map3d island CLEAN REBUILD - 2026-12-10
 ## Task / goal
 Clean rebuild of the 3D island map, steps 1-6: 1 stream gate, 2 repull absent resources + props P2/P7, 3 look (grey clay, glass, ground P1, P3/P4 walls, P6 roads), 4 rip-out list, 5 full bake + gate, 6 deliver (exe path, what to zoom/click, screenshots incl. P1-P7 re-shots in `deliver\map3d-island`, honest flaw list). Never declare done before Po has looked.
 ## State
@@ -31,3 +31,4 @@ Local commits only, never push. Kill only TURF processes you started; hard timeo
 ## Peer log
 - 2026-12-10 Opus (local_140f…/this): steps 0-1 + shadow fix done; step 2 handed to Sonnet `map-step2` (stopped); separate AI handoff `HANDOFF-MAP-STEP2.md` written.
 - 2026-12-10 ~16:55 Opus: Home "Open map" now opens the 3D island in the MAIN window (app/map3d_view.gd; Home button/Esc back). 2D "Open area" picker window unhooked (app/area_open.gd unused, kept). map3d_window.gd wraps the view for tests/probes. Probe gate/inwindow_map_probe.gd: load 9.9 s, 0 extra windows, Esc -> home.
+- 2026-12-10 Opus bake-speed side session (branch claude/elated-jemison-435e11): bake speed-ups landed, byte-identical (sRGB LUTs, shared look maps, per-group payload mesh cache, heaviest-root-first). Detail patch 310.5 -> 248.6 s wall. Profiler: set TURF_BAKE_PROFILE=1. Rejected: bake-wide terrain cache (31 GB). Ingest stays at 6 workers (CPU-bound; 12 workers was slower). Proof + logs: AIScratch\turf-editor\bake-speed\.

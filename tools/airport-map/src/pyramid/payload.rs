@@ -271,22 +271,25 @@ fn assemble(runs: [Vec<u8>; 3], submeshes: [usize; 3]) -> Vec<u8> {
     raw
 }
 
+/// Mesh caches read so far, by path. Repeated props (the same house, kiosk
+/// or lamp) are read once per map; callers share one across a node's ladder
+/// rungs and across nodes that own the same placements.
+pub(super) type Meshes = HashMap<std::path::PathBuf, Option<cache::Resource>>;
+
 /// Bake one tile/parent payload from its owned placements (already gated by
 /// `lod_mask`). `deck` marks transport-deck placements lane clearance must
 /// not cut. Missing cache files/members land in `skipped_without_surfaces`.
 pub(super) fn bake<'a>(
-    placements: impl Iterator<Item = &'a Placement>, cache_dir: &Path, spec: LodSpec,
+    placements: impl Iterator<Item = &'a Placement>, cache_dir: &Path, meshes: &mut Meshes, spec: LodSpec,
     bounds: [f64; 4], clip: [f64; 4], lanes: &[Lane], deck: impl Fn(&Placement) -> bool,
 ) -> Result<Payload> {
     let mut out = Payload::default();
     let mut runs: [Vec<u8>; 3] = Default::default();
     let grid = LaneGrid::new(lanes);
-    // Repeated props (the same house, kiosk or lamp) are read once per tile.
-    let mut meshes = HashMap::new();
     for p in placements {
         debug_assert!(p.category != Category::Terrain);
         let path = cache_path(cache_dir, p);
-        let mesh = meshes.entry(path).or_insert_with_key(|path| cache::read(path).ok());
+        let mesh = meshes.entry(path).or_insert_with_key(|path| super::prof::time(6, || cache::read(path).ok()));
         let Some(mesh) = mesh.as_ref() else {
             out.skipped_without_surfaces.push(p.member.clone());
             continue;

@@ -320,7 +320,7 @@ pub fn prepare_block(
     for p in placements {
         let offset = p.resource.rsplit_once('@').map_or(p.resource.as_str(), |(_, o)| o);
         let res = resources.entry(p.resource.clone()).or_insert_with(|| {
-            cache::read(&cache_dir.join(format!("{offset}.tmc"))).ok().map(Arc::new)
+            super::prof::time(12, || cache::read(&cache_dir.join(format!("{offset}.tmc"))).ok().map(Arc::new))
         });
         let Some(res) = res.clone() else {
             stats.missing_members.push(format!("{} ({})", p.member, p.resource));
@@ -337,7 +337,7 @@ pub fn prepare_block(
         let structure = p.kind == Kind::Structure;
         // This resource's looks as block looks.
         let res_looks: Vec<u32> = res.looks.iter().map(|l| {
-            *look_index.entry(l.hash.clone()).or_insert_with(|| match store.get(cache_dir, &l.hash) {
+            *look_index.entry(l.hash.clone()).or_insert_with(|| match super::prof::time(13, || store.get(cache_dir, &l.hash)) {
                 Some(map) => {
                     let styled = l.colours.map(style_terrain);
                     looks.push(BlockLook { map, colours: styled.map(lin), grass: styled.map(is_grass) });
@@ -532,15 +532,48 @@ pub(super) fn rasterize(tris: &[PTri], looks: &[BlockLook], west: f64, north: f6
     r
 }
 
-pub fn srgb_lin(v: u8) -> f32 {
+fn srgb_lin_exact(v: u8) -> f32 {
     let c = v as f32 / 255.0;
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 
-pub fn lin_srgb(c: f32) -> u8 {
+fn lin_srgb_exact(c: f32) -> u8 {
     let c = c.clamp(0.0, 1.0);
     let v = if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
     (v * 255.0).round() as u8
+}
+
+/// `srgb_lin_exact` for every byte: the bake calls these per pixel, and
+/// `powf` dominated the ground passes.
+static SRGB_LIN: std::sync::LazyLock<[f32; 256]> =
+    std::sync::LazyLock::new(|| std::array::from_fn(|v| srgb_lin_exact(v as u8)));
+
+/// `LIN_SRGB[k - 1]` is the smallest f32 in [0, 1] that `lin_srgb_exact`
+/// maps to `k` or more. The function is monotonic, so the byte for any `c`
+/// is the number of thresholds at or below it (checked for every f32 in
+/// [0, 1] by `lin_srgb_table_matches_powf`).
+static LIN_SRGB: std::sync::LazyLock<[f32; 255]> = std::sync::LazyLock::new(|| {
+    std::array::from_fn(|k| {
+        let want = k as u8 + 1;
+        let (mut lo, mut hi) = (0u32, 1f32.to_bits());
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if lin_srgb_exact(f32::from_bits(mid)) >= want { hi = mid } else { lo = mid + 1 }
+        }
+        f32::from_bits(lo)
+    })
+});
+
+pub fn srgb_lin(v: u8) -> f32 {
+    SRGB_LIN[v as usize]
+}
+
+pub fn lin_srgb(c: f32) -> u8 {
+    if c.is_nan() {
+        return lin_srgb_exact(c);
+    }
+    let c = c.clamp(0.0, 1.0);
+    LIN_SRGB.partition_point(|&t| t <= c) as u8
 }
 
 /// Separable min (erode) or max (dilate) filter of radius r over a w x h field.
@@ -909,6 +942,25 @@ pub fn render_tile(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn srgb_lin_table_matches_powf() {
+        assert!((0..=255u8).all(|v| srgb_lin(v).to_bits() == srgb_lin_exact(v).to_bits()));
+    }
+
+    /// Every f32 in [0, 1] (about 1.07e9 values), plus out-of-range and NaN.
+    #[test]
+    #[ignore = "exhaustive, ~1 min in release: cargo test --release -- --ignored"]
+    fn lin_srgb_table_matches_powf() {
+        use rayon::prelude::*;
+        let bad = (0..=1f32.to_bits()).into_par_iter()
+            .filter(|&b| lin_srgb(f32::from_bits(b)) != lin_srgb_exact(f32::from_bits(b))).count();
+        assert_eq!(bad, 0);
+        for c in [-1.0, -0.0, 1.5, f32::INFINITY, f32::NEG_INFINITY, f32::NAN, f32::MIN_POSITIVE] {
+            assert_eq!(lin_srgb(c), lin_srgb_exact(c), "{c}");
+        }
+    }
     use super::{style, style_ground, style_terrain};
 
     #[test]

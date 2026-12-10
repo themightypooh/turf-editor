@@ -13,6 +13,7 @@ pub mod preview3d;
 pub mod render;
 mod payload;
 mod placecheck;
+mod prof;
 mod scenery3d;
 mod proxy3d;
 mod roads3d;

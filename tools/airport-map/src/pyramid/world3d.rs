@@ -652,7 +652,7 @@ fn bake_parents(
         let reach = scenery3d::CROWN_REACH;
         let b = job.bounds;
         let lanes = roads.lanes([b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach]);
-        let baked = payload::bake(owned.into_iter(), cache_dir, spec, b, b, &lanes, transport_deck)
+        let baked = payload::bake(owned.into_iter(), cache_dir, &mut payload::Meshes::new(), spec, b, b, &lanes, transport_deck)
             .map_err(|e| e.to_string())?;
         let file = format!("{prefix}_{}_{}.t3", job.xy.0, job.xy.1);
         write_packed(&out.join(&file), &baked.raw).map_err(|e| e.to_string())?;
@@ -839,13 +839,13 @@ pub fn render_payload(regions: &[[f64; 4]]) -> Result<()> {
                     // while over budget. Still over at the last rung is
                     // kept as-is and the budget gate below fails the bake.
                     let mut spec = payload::DETAIL;
-                    let mut baked = payload::bake(owned.iter().copied(), cache_dir, spec, b, BOUNDS, &lanes, transport_deck).map_err(|e| e.to_string())?;
+                    let mut baked = payload::bake(owned.iter().copied(), cache_dir, &mut payload::Meshes::new(), spec, b, BOUNDS, &lanes, transport_deck).map_err(|e| e.to_string())?;
                     for &rung in &payload::DETAIL_LADDER[1..] {
                         if baked.triangles <= DETAIL_TRI_BUDGET {
                             break;
                         }
                         spec = rung;
-                        baked = payload::bake(owned.iter().copied(), cache_dir, spec, b, BOUNDS, &lanes, transport_deck).map_err(|e| e.to_string())?;
+                        baked = payload::bake(owned.iter().copied(), cache_dir, &mut payload::Meshes::new(), spec, b, BOUNDS, &lanes, transport_deck).map_err(|e| e.to_string())?;
                     }
                     let hash = payload::content_hash(spec, all);
                     let payload_file = format!("{name}.t3");
