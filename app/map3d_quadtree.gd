@@ -17,8 +17,11 @@ const HYSTERESIS := 1.25
 ## Children start loading at this fraction of the refine threshold, so the
 ## detail is usually resident before the view asks for it.
 const PREFETCH := 0.4
-## Level swaps dither across this long instead of popping in one frame.
-const FADE_S := 0.5
+## Level swaps dither across this long instead of popping in one frame,
+## slow and eased in and out, so a swap reads as detail
+## settling in rather than a switch (Po: invisible transitions, detail may
+## arrive a bit later).
+const FADE_S := 1.2
 const MAX_JOBS := 6
 const UPLOAD_BUDGET_USEC := 6000
 ## Behind the loading cover the main thread can spend most of a frame uploading.
@@ -314,6 +317,9 @@ func set_submesh_material(index: int, material: Material) -> void:
 ## Dither share for the shaders: positive draws the arriving pattern, negative
 ## the complementary leaving one (and keeps a leaver's ground whole).
 func _show(n: QNode, value: float) -> void:
+	var eased := absf(value)
+	eased = eased * eased * (3.0 - 2.0 * eased)
+	value = eased if value >= 0.0 else -maxf(eased, 0.000001)
 	if n.shown == value:
 		return
 	n.shown = value

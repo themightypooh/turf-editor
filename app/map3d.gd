@@ -42,8 +42,14 @@ const SHADOW_ZOOM := Vector2(1.0, 2.0)
 ## is never shown first.
 const START_CENTER := Vector2(-475.27, -293.47)
 const START_ZOOM := 2.0
+## Farthest island zoom-out frames the land with this much room around it,
+## so the whole island shows with some sea (Po, 2026-12-10).
+const ISLAND_FRAME := 1.25
 
 var min_zoom := 0.25
+## Size in metres of the island's land (roots holding any baked geometry);
+## zero until the island loads. Sets min_zoom for the window's size.
+var _land_size := Vector2.ZERO
 var island := false
 var interactive := true
 var ready_to_view := false
@@ -112,6 +118,7 @@ func _ready() -> void:
 	blocks_material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	if island:
 		min_zoom = 0.018
+		_land_size = _island_land_size(manifest)
 		_stream = TileStream.new()
 		add_child(_stream)
 		_opaque_style = _make_style(BuildingShader, {"paint_mode": 0})
@@ -320,9 +327,34 @@ func _load_airport(manifest: Dictionary, blocks_material: StandardMaterial3D) ->
 	return true
 
 
+## Extent of the roots that hold any baked geometry or placements.
+static func _island_land_size(manifest: Dictionary) -> Vector2:
+	var low := Vector2(INF, INF)
+	var high := Vector2(-INF, -INF)
+	for row in manifest.get("nodes", []):
+		if int(row.get("level", -1)) != 0:
+			continue
+		if int(row.get("triangles", 0)) <= 0 and int(row.get("baked_placements", 0)) <= 0:
+			continue
+		var b: Array = row.bounds
+		low = Vector2(minf(low.x, b[0]), minf(low.y, b[1]))
+		high = Vector2(maxf(high.x, b[2]), maxf(high.y, b[3]))
+	return high - low if high.x > low.x else Vector2.ZERO
+
+
+## Zoom at which the land, plus ISLAND_FRAME room, fits the window at this
+## pitch (the zoomed-out view is orthographic: one pixel is 1 / zoom metres).
+func _island_min_zoom() -> float:
+	var span := maxf(_land_size.x, _land_size.y) * ISLAND_FRAME
+	var size := Vector2(maxf(1.0, _viewport_size.x), maxf(1.0, _viewport_size.y))
+	return minf(size.x / span, size.y / (span * maxf(_pitch, 0.2)))
+
+
 func show_view(heading: float, zoom: float, game_center := Vector2.INF) -> void:
 	_heading = deg_to_rad(heading)
 	_next_heading = _heading
+	if island and _land_size.x > 0.0 and _viewport_size != Vector2.ZERO:
+		min_zoom = _island_min_zoom()
 	_zoom = clampf(zoom, min_zoom, MAX_ZOOM)
 	_next_zoom = _zoom
 	var location := _origin if game_center == Vector2.INF else game_center
@@ -429,6 +461,9 @@ func _plane_offset(screen_delta: Vector2, zoom: float) -> Vector2:
 
 func _update_camera() -> void:
 	_viewport_size = get_viewport().get_visible_rect().size
+	if island and _land_size.x > 0.0:
+		min_zoom = _island_min_zoom()
+		_next_zoom = maxf(_next_zoom, min_zoom)
 	var horizontal := sqrt(1.0 - _pitch * _pitch)
 	var back := Vector3(sin(_heading) * horizontal, _pitch, cos(_heading) * horizontal)
 	var target := Vector3(_center.x, 0.0, _center.y)
