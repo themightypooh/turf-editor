@@ -56,6 +56,7 @@ pub fn build(args: &[PathBuf]) -> Result<()> {
     {
         return match world_args {
             [] => super::world3d::render_island(&[]),
+            [flag] if flag.as_os_str() == "--repack" => super::world3d::repack_island(),
             regions if regions.len() % 2 == 0 && regions.chunks_exact(2).all(|r| r[0].as_os_str() == "--region") => {
                 let bounds = regions.chunks_exact(2).map(|r| parse_region(&r[1])).collect::<Result<Vec<_>>>()?;
                 super::world3d::render_island(&bounds)
@@ -177,6 +178,15 @@ pub(super) fn ground_tile(
     let road_pixels = roads.map(|roads| roads.tile(
         b[0] - MARGIN_M, b[3] + MARGIN_M, OUT_W, grid::MAX_MPP,
     )).unwrap_or_default();
+    let island = roads.is_some();
+    // Where the detailed terrain raster has no sample the 8 m fallback
+    // fills in; on the island its colour fades into the raster over a few
+    // metres instead of meeting it in a hard straight seam.
+    let covered: Vec<bool> = (0..OUT_W * OUT_W).map(|i| {
+        let (x, y) = (i % OUT_W, i / OUT_W);
+        (y * SS..(y + 1) * SS).any(|sy| (x * SS..(x + 1) * SS).any(|sx| raster.z[sy * RAS_W + sx].is_finite()))
+    }).collect();
+    let gap = if island { distance_to(&covered, false, OUT_W, FEATHER_PX) } else { vec![FEATHER_PX; OUT_W * OUT_W] };
     for y in 0..OUT_W {
         for x in 0..OUT_W {
             let i = y * OUT_W + x;
@@ -198,6 +208,14 @@ pub(super) fn ground_tile(
             }
             if count > 0 {
                 colours[i] = colours[i].map(|v| v / count as f32);
+                if gap[i] < FEATHER_PX {
+                    let t = gap[i] as f32 / FEATHER_PX as f32;
+                    let coarse = fallback.sample_styled(world_x, world_y);
+                    colours[i] = std::array::from_fn(|c| coarse[c] * (1.0 - t) + colours[i][c] * t);
+                }
+            } else if island {
+                z = fallback.sample(world_x, world_y).0.unwrap_or(f32::NEG_INFINITY);
+                colours[i] = fallback.sample_styled(world_x, world_y);
             } else {
                 let (fz, fc) = fallback.sample(world_x, world_y);
                 z = fz.unwrap_or(f32::NEG_INFINITY);
@@ -233,20 +251,33 @@ pub(super) fn ground_tile(
             }
         }
     }
-    let island = roads.is_some();
     let gutter = if island { GROUND_GUTTER } else { 0 };
     let sand = style::SAND.map(render::srgb_lin);
     let grass = style::GRASS.map(render::srgb_lin);
     let grassy: Vec<_> = colours.iter().zip(&wet)
         .map(|(&colour, &water)| !water && render::near_grass_colour(colour, grass)).collect();
+    // The pale lawn edge belongs where a lawn meets pavement. On the island
+    // it follows a smoothed lawn mask and only borders paved ground, so
+    // mottled scrub, dunes and verges no longer get doodled outlines.
+    let (lawn, paved) = if island {
+        let lawn = majority(&grassy, OUT_W, 2);
+        let paved: Vec<bool> = colours.iter().zip(&wet).map(|(&c, &water)| {
+            let s = c.map(render::lin_srgb);
+            let (hi, lo) = (s.iter().copied().max().unwrap_or(0), s.iter().copied().min().unwrap_or(0));
+            !water && hi - lo <= 16 && !render::near_grass_colour(c, grass)
+        }).collect();
+        (lawn, paved)
+    } else {
+        (grassy.clone(), vec![true; OUT_W * OUT_W])
+    };
     let size = TILE_PX + 2 * gutter;
     let mut rgb = Vec::with_capacity(size * size * 3);
     for y in MARGIN_PX - gutter..MARGIN_PX + TILE_PX + gutter {
         for x in MARGIN_PX - gutter..MARGIN_PX + TILE_PX + gutter {
             let i = y * OUT_W + x;
             let z = raster.z[(y * SS) * RAS_W + x * SS];
-            if grassy[i] && (!island || z < 34.0)
-                && render::grass_edge_neighbours(x, y, OUT_W).into_iter().any(|j| !grassy[j] && !wet[j]) {
+            if grassy[i] && lawn[i] && (!island || z < 34.0)
+                && render::grass_edge_neighbours(x, y, OUT_W).into_iter().any(|j| !lawn[j] && !wet[j] && paved[j]) {
                 rgb.extend_from_slice(&style::GRASS_EDGE);
             } else {
                 let mut colour = colours[i];
@@ -297,6 +328,49 @@ pub(super) fn ground_tile(
         }
     }
     (rgb, bytes)
+}
+
+/// Ground pixels over which the fallback colour fades into the raster (6 m).
+const FEATHER_PX: u32 = 12;
+
+/// City-block distance, in pixels and capped at `cap`, from each pixel to
+/// the nearest pixel whose mask value is `target`.
+fn distance_to(mask: &[bool], target: bool, width: usize, cap: u32) -> Vec<u32> {
+    let mut d: Vec<u32> = mask.iter().map(|&m| if m == target { 0 } else { cap }).collect();
+    let height = mask.len() / width;
+    for y in 0..height {
+        for x in 0..width {
+            let i = y * width + x;
+            if x > 0 { d[i] = d[i].min(d[i - 1] + 1); }
+            if y > 0 { d[i] = d[i].min(d[i - width] + 1); }
+        }
+    }
+    for y in (0..height).rev() {
+        for x in (0..width).rev() {
+            let i = y * width + x;
+            if x + 1 < width { d[i] = d[i].min(d[i + 1] + 1); }
+            if y + 1 < height { d[i] = d[i].min(d[i + width] + 1); }
+        }
+    }
+    d
+}
+
+/// A mask with each pixel set to the majority of its (2r+1)² window.
+fn majority(mask: &[bool], width: usize, r: usize) -> Vec<bool> {
+    let height = mask.len() / width;
+    let mut sum = vec![0u32; (width + 1) * (height + 1)];
+    for y in 0..height {
+        for x in 0..width {
+            sum[(y + 1) * (width + 1) + x + 1] = u32::from(mask[y * width + x])
+                + sum[y * (width + 1) + x + 1] + sum[(y + 1) * (width + 1) + x] - sum[y * (width + 1) + x];
+        }
+    }
+    (0..mask.len()).map(|i| {
+        let (x, y) = (i % width, i / width);
+        let (x0, y0, x1, y1) = (x.saturating_sub(r), y.saturating_sub(r), (x + r + 1).min(width), (y + r + 1).min(height));
+        let n = sum[y1 * (width + 1) + x1] + sum[y0 * (width + 1) + x0] - sum[y0 * (width + 1) + x1] - sum[y1 * (width + 1) + x0];
+        2 * n > ((x1 - x0) * (y1 - y0)) as u32
+    }).collect()
 }
 
 fn key(p: Point) -> VertexKey {
@@ -499,7 +573,49 @@ pub(super) fn building_tile<'a>(
 
 type ColouredVertex = (Point, [u8; 3]);
 
+/// Rewrites block-format bytes (per vertex: f32 east, south, elevation and
+/// RGBA8, interleaved) as three runs Godot uploads without touching each
+/// vertex: f32 positions in Godot axis order (east, elevation, south), flat
+/// face normals as RGBA8 snorm (x, y, z, 0; Godot reads them as CUSTOM1),
+/// then the RGBA8 colours. Snorm normals keep the file near the old size:
+/// f32 normals doubled it.
+pub(super) fn godot_layout(bytes: &[u8]) -> Vec<u8> {
+    let vertices = bytes.len() / 16;
+    let mut positions = Vec::with_capacity(vertices * 12);
+    let mut normals = Vec::with_capacity(vertices * 4);
+    let mut colours = Vec::with_capacity(vertices * 4);
+    let f = |at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    for face in 0..vertices / 3 {
+        let p: [[f32; 3]; 3] = std::array::from_fn(|k| {
+            let at = (face * 3 + k) * 16;
+            [f(at), f(at + 8), f(at + 4)]
+        });
+        // Same as the GDScript decoder: (c - a) x (b - a), normalised.
+        let (u, v) = (std::array::from_fn::<f32, 3, _>(|i| p[2][i] - p[0][i]), std::array::from_fn::<f32, 3, _>(|i| p[1][i] - p[0][i]));
+        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        let n = if length > 0.0 { n.map(|c| c / length) } else { [0.0, 1.0, 0.0] };
+        let snorm = n.map(|c| (c * 127.0).round().clamp(-127.0, 127.0) as i8 as u8);
+        for (k, q) in p.iter().enumerate() {
+            for c in q {
+                positions.extend_from_slice(&c.to_le_bytes());
+            }
+            normals.extend_from_slice(&[snorm[0], snorm[1], snorm[2], 0]);
+            let at = (face * 3 + k) * 16 + 12;
+            colours.extend_from_slice(&bytes[at..at + 4]);
+        }
+    }
+    positions.extend_from_slice(&normals);
+    positions.extend_from_slice(&colours);
+    positions
+}
+
 pub(super) fn append_face(bytes: &mut Vec<u8>, face: Face, colour: [[u8; 3]; 3], b: [f64; 4], clip: [f64; 4]) -> usize {
+    // A degenerate construction upstream can yield NaN corners; Godot then
+    // warns on every one and the face draws nowhere useful.
+    if face.iter().flatten().any(|v| !v.is_finite()) {
+        return 0;
+    }
     let [west, south, east, north] = clip;
     if face.iter().all(|p| p[0] >= west && p[0] <= east && p[1] >= south && p[1] <= north) {
         write_face(bytes, [(face[0], colour[0]), (face[1], colour[1]), (face[2], colour[2])], b);

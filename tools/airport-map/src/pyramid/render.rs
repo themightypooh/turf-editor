@@ -133,6 +133,16 @@ pub struct PTri {
 }
 
 impl PTri {
+    /// Diagnostic: a kept ground decal as "x y r g b a area" (TURF_DECAL_DUMP).
+    pub(super) fn decal_row(&self) -> Option<String> {
+        (self.layer == LAYER_DECAL).then(|| {
+            let area = ((self.x[1] - self.x[0]) * (self.y[2] - self.y[0]) - (self.x[2] - self.x[0]) * (self.y[1] - self.y[0])).abs() * 0.5;
+            let [r, g, b] = self.rgb[0];
+            format!("{:.1} {:.1} {r} {g} {b} {} {area:.3}", (self.x[0] + self.x[1] + self.x[2]) / 3.0,
+                (self.y[0] + self.y[1] + self.y[2]) / 3.0, self.alpha.iter().max().unwrap_or(&0))
+        })
+    }
+
     pub(super) fn prepare_preview_ground(&mut self) -> bool {
         self.light = 1.0;
         if self.layer != LAYER_DECAL {
@@ -142,7 +152,12 @@ impl PTri {
         let luma = (2126 * r + 7152 * g + 722 * b) / 10000;
         // Pure white is an untinted mask texture (tyre and mowing marks,
         // foam), not paint: it drew bright scribbles across lots and lawns.
-        luma >= 165 && self.alpha.iter().copied().max().unwrap_or(0) >= 80
+        // Beige-tinted pale decals (warm but barely saturated) are tyre
+        // scribbles, scuffs and dirt over lots and verges; paint is neutral
+        // white or a strongly saturated yellow.
+        let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
+        let beige = r >= b + 9 && hi - lo <= 40;
+        luma >= 165 && !beige && self.alpha.iter().copied().max().unwrap_or(0) >= 80
             && self.rgb.iter().any(|c| *c != [255, 255, 255])
     }
 }
@@ -217,6 +232,37 @@ impl Fallback {
             (zw > 0.01).then(|| zs / zw),
             (cw > 0.01).then(|| cs.map(|v| (v / cw).round() as u8)),
         )
+    }
+}
+
+impl Fallback {
+    /// Ground colour in the palette, linear: each of the four lattice
+    /// samples is snapped to the palette first and the results blend, so
+    /// palette classes fade into each other instead of switching along the
+    /// straight lines of the 8 m lattice.
+    pub(super) fn sample_styled(&self, x: f64, y: f64) -> [f32; 3] {
+        let fx = ((x - self.west) / self.spacing - 0.5).clamp(0.0, (self.width - 1) as f64);
+        let fy = ((self.north - y) / self.spacing - 0.5).clamp(0.0, (self.height - 1) as f64);
+        let (x0, y0) = (fx.floor() as usize, fy.floor() as usize);
+        let (x1, y1) = ((x0 + 1).min(self.width - 1), (y0 + 1).min(self.height - 1));
+        let (tx, ty) = ((fx - x0 as f64) as f32, (fy - y0 as f64) as f32);
+        let mut sum = [0.0f32; 3];
+        let mut weight = 0.0;
+        for (x, y, w) in [(x0, y0, (1.0 - tx) * (1.0 - ty)), (x1, y0, tx * (1.0 - ty)), (x0, y1, (1.0 - tx) * ty), (x1, y1, tx * ty)] {
+            let c = self.rgba[y * self.width + x];
+            if c[3] == 0 || w <= 0.0 {
+                continue;
+            }
+            let styled = style_ground([c[0], c[1], c[2]]).map(srgb_lin);
+            for k in 0..3 {
+                sum[k] += styled[k] * w;
+            }
+            weight += w;
+        }
+        if weight < 0.01 {
+            return style::UNKNOWN.map(srgb_lin);
+        }
+        sum.map(|v| v / weight)
     }
 }
 

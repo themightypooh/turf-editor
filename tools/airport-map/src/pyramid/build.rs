@@ -178,7 +178,7 @@ pub(super) fn write_webp(path: &Path, rgb: &[u8], size: usize, quality: f32) -> 
     Ok(mem.len() as u64)
 }
 
-fn read_webp(path: &Path) -> Option<Vec<u8>> {
+pub(super) fn read_webp(path: &Path) -> Option<Vec<u8>> {
     let data = fs::read(path).ok()?;
     let img = webp::Decoder::new(&data).decode()?;
     let img = img.to_image().into_rgb8();

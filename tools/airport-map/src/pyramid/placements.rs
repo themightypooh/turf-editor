@@ -86,6 +86,15 @@ impl Placement {
     }
 }
 
+/// The area cache stores each entity's rotation the way the game's map files
+/// do: inverted. Placing with the stored value turned every rotated object
+/// the wrong way about its pivot (the downtown Metromover stood in the park
+/// as slabs, freeway pieces and buildings off their lots). Terrain tiles all
+/// have the identity rotation, which is why the terrain check never saw it.
+fn world_rotation([x, y, z, w]: [f64; 4]) -> [f64; 4] {
+    [-x, -y, -z, w]
+}
+
 fn cross([a, b, c]: [f64; 3], [x, y, z]: [f64; 3]) -> [f64; 3] {
     [b * z - c * y, c * x - a * z, a * y - b * x]
 }
@@ -177,7 +186,7 @@ fn build_table(cache: &Path, min_reach: f64, include_scenery: bool) -> Result<Ta
                 scenery.push(Placement {
                     pid: 0, kind: Kind::Structure, resource: String::new(), member: name.clone(),
                     cache_id: r.id, guid: r.guid, map_resource: r.resource, placement_index: r.index,
-                    position: r.position, rotation: r.rotation, scale_xy: r.scale[0], scale_z: r.scale[1], reach,
+                    position: r.position, rotation: world_rotation(r.rotation), scale_xy: r.scale[0], scale_z: r.scale[1], reach,
                 });
                 continue;
             }
@@ -214,7 +223,7 @@ fn build_table(cache: &Path, min_reach: f64, include_scenery: bool) -> Result<Ta
                 map_resource: r.resource,
                 placement_index: r.index,
                 position: r.position,
-                rotation: r.rotation,
+                rotation: world_rotation(r.rotation),
                 scale_xy: r.scale[0],
                 scale_z: r.scale[1],
                 reach: reach.max(if kind == Kind::Terrain { 64.0 } else { 0.0 }),

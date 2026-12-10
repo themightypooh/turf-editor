@@ -7,9 +7,16 @@ use super::roads3d::{RoadPixel, Roads};
 use super::water::WaterQuad;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-const ROOF: [u8; 3] = [218, 218, 211];
-const WALL: [u8; 3] = [143, 153, 157];
-const BASE: [u8; 3] = [99, 111, 115];
+/// The far blocks wear the same grey clay as the close-up detail, a touch
+/// darker toward the foot, so zooming in swaps detail without a colour flip.
+const ROOF: [u8; 3] = super::clay3d::CLAY;
+const WALL: [u8; 3] = [178, 181, 181];
+const BASE: [u8; 3] = [160, 163, 163];
+const ROAD: [u8; 3] = super::clay3d::ROAD;
+/// A roof edge this far above the ground under it, with a lane running on
+/// the roof, is a bridge or overpass deck: it gets a fascia, not a wall.
+const DECK_CLEAR: f64 = 3.0;
+const DECK_FASCIA: f64 = 1.5;
 
 type Key = [i64; 3];
 type Edge = (Key, Key);
@@ -1004,11 +1011,16 @@ pub(super) fn build(
     terrain: &Fallback, water: &[&WaterQuad], out: &mut Vec<u8>, bounds: [f64; 4], clip: [f64; 4],
     freeway: bool, lanes: Option<&Lanes>,
 ) -> [usize; 2] {
-    let roof_colour = if freeway { [105, 116, 121] } else { ROOF };
-    let base_colour = if freeway { [116, 126, 128] } else { BASE };
+    let roof_colour = if freeway { ROAD } else { ROOF };
+    let base_colour = if freeway { WALL } else { BASE };
+    // A roof plane that a lane runs on (at its own height) is a road deck.
+    let on_lane = |face: &Face| {
+        let c: Point = std::array::from_fn(|i| (face[0][i] + face[1][i] + face[2][i]) / 3.0);
+        lanes.and_then(|lanes| lanes.at(c[0], c[1])).is_some_and(|e| (e - c[2]).abs() <= 1.0)
+    };
     let faces: Vec<Face> = faces.collect();
     let faces = if detail_tier() >= 2 && !freeway { smooth_outline(faces) } else { faces };
-    let mut planes: BTreeMap<Key, Edges> = BTreeMap::new();
+    let mut planes: BTreeMap<Key, (Edges, f64, f64)> = BTreeMap::new();
     let mut exterior = Edges::new();
     let mut seen = HashSet::new();
     let mut decks = Vec::new();
@@ -1029,13 +1041,20 @@ pub(super) fn build(
         let dy = (ab[0]*ac[2] - ab[2]*ac[0]) / area;
         let z = az + dx * (origin[0] - ax) + dy * (origin[1] - ay);
         let plane = [(dx * 512.0).round() as i64, (dy * 512.0).round() as i64, (z * 16.0).round() as i64];
-        let edges = planes.entry(plane).or_default();
+        let (edges, road, total) = planes.entry(plane).or_default();
+        *total += area;
+        if on_lane(&face) {
+            *road += area;
+        }
         for (a,b) in [(face[0],face[1]),(face[1],face[2]),(face[2],face[0])] {
             insert_edge(edges,a,b);
             insert_edge(&mut exterior,a,b);
         }
     }
-    let roofs = planes.into_values().map(|edges| deck(edges, out, bounds, clip, roof_colour)).sum();
+    let roofs = planes.into_values().map(|(edges, road, total)| {
+        let colour = if road >= 0.5 * total { ROAD } else { roof_colour };
+        deck(edges, out, bounds, clip, colour)
+    }).sum();
     let mut exterior: Vec<_> = contour(exterior).collect();
     if detail_tier() >= 2 && !freeway {
         // After smoothing, runs of collinear edges are one wall.
@@ -1104,6 +1123,17 @@ pub(super) fn build(
         }
         Some(under.max(e + LANE_CLEARANCE).min(m[2]))
     };
+    // An edge piece of a road deck high over the ground: the lane continues
+    // just inside the edge at the roof's own height.
+    let deck_edge = |p0: Point, p1: Point, inward: [f64; 2]| -> bool {
+        let Some(lanes) = lanes else { return false };
+        let m = lerp(p0, p1, 0.5);
+        if m[2] - foot(m) < DECK_CLEAR {
+            return false;
+        }
+        [0.6, 1.5, 3.0].iter().any(|&d| lanes.at(m[0] + inward[0] * d, m[1] + inward[1] * d)
+            .is_some_and(|e| (e - m[2]).abs() <= 1.2))
+    };
     let mut drops = Drops { bins: HashMap::new() };
     let mut walls = 0;
     for (a,b) in exterior {
@@ -1159,6 +1189,9 @@ pub(super) fn build(
                         walls += wall(out, p0, p1, z, z, WALL, bounds, clip);
                         drops.add(p0, p1, z);
                     }
+                }
+                Under::Ground if deck_edge(p0, p1, inward) => {
+                    walls += wall(out, p0, p1, p0[2] - DECK_FASCIA, p1[2] - DECK_FASCIA, WALL, bounds, clip);
                 }
                 Under::Ground if freeway => {
                     walls += wall(out, p0, p1, (p0[2] - 1.35).max(base - 0.05), (p1[2] - 1.35).max(base - 0.05), base_colour, bounds, clip);
