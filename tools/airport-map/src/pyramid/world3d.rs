@@ -483,7 +483,7 @@ fn write_overview(out: &Path, fallback: &Fallback, roads: &Roads, water: &Quads)
             render::water_colour(depth, 1.0 - (-depth / 6.0).exp()).map(render::lin_srgb)
         } else if a == 0 {
             style::UNKNOWN
-        } else if roads[i].at_ground(z) && roads[i].road > 48 && !roads[i].parking_access {
+        } else if roads[i].ground_layer(z).is_some_and(|road| road.road > 48 && !road.parking_access) {
             style::ASPHALT
         } else {
             render::style_ground([r, g, b])

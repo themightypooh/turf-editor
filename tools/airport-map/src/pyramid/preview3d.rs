@@ -264,7 +264,7 @@ pub(super) fn ground_tile(
                 wet[i] = true;
                 let depth = (water - z).min(60.0);
                 colours[i] = render::water_colour(depth, 1.0 - (-depth / 6.0).exp());
-            } else if let Some(road) = road_pixels.get(i).filter(|road| road.at_ground(z)) {
+            } else if let Some(road) = road_pixels.get(i).and_then(|road| road.ground_layer(z)) {
                 // Strong source paint stays visible on the simplified asphalt.
                 let [r, g, b] = colours[i];
                 if 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.49 {

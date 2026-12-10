@@ -71,8 +71,13 @@ struct Link {
     lanes_to: u8,
 }
 
-#[derive(Clone, Copy, Default)]
-pub struct RoadPixel {
+/// Height between two road levels at one pixel (a deck over a street) above
+/// which they are kept as separate layers rather than merged as one surface.
+const LEVEL_GAP: f32 = 2.5;
+
+/// One road surface at a pixel.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct RoadLayer {
     pub road: u8,
     pub shoulder: u8,
     pub elevation: f32,
@@ -83,9 +88,97 @@ pub struct RoadPixel {
     pub yellow: u8,
 }
 
-impl RoadPixel {
+/// Roads at one pixel in two layers. The top-level fields are the upper
+/// surface (a bridge or ramp deck wins over the street under it); `lower`
+/// is the lowest road level there, so the ground under an overpass still
+/// gets its street (P6). Where only one level exists both are the same.
+#[derive(Clone, Copy, Default)]
+pub struct RoadPixel {
+    pub road: u8,
+    pub shoulder: u8,
+    pub elevation: f32,
+    pub parking_access: bool,
+    /// Coverage of white lane-divider paint.
+    pub white: u8,
+    /// Coverage of yellow centre-line paint.
+    pub yellow: u8,
+    pub lower: RoadLayer,
+}
+
+impl RoadLayer {
     pub fn at_ground(self, height: f32) -> bool {
         self.shoulder > 0 && (!height.is_finite() || (self.elevation - height).abs() < 1.85)
+    }
+}
+
+impl RoadPixel {
+    /// The layer lying on ground at `height`: the upper one if it does,
+    /// otherwise the lower one, otherwise none.
+    pub fn ground_layer(self, height: f32) -> Option<RoadLayer> {
+        [self.top(), self.lower].into_iter().find(|layer| layer.at_ground(height))
+    }
+
+    pub fn top(self) -> RoadLayer {
+        RoadLayer {
+            road: self.road, shoulder: self.shoulder, elevation: self.elevation,
+            parking_access: self.parking_access, white: self.white, yellow: self.yellow,
+        }
+    }
+
+    fn set_top(&mut self, layer: RoadLayer) {
+        self.road = layer.road;
+        self.shoulder = layer.shoulder;
+        self.elevation = layer.elevation;
+        self.parking_access = layer.parking_access;
+        self.white = layer.white;
+        self.yellow = layer.yellow;
+    }
+}
+
+/// One strip's coverage at one pixel, before it is merged into a layer.
+struct Candidate {
+    road: u8,
+    shoulder: u8,
+    elevation: f32,
+    parking_access: bool,
+}
+
+impl RoadLayer {
+    /// Merges a strip into this layer. Returns whether the strip now owns
+    /// the layer's surface. `upper` picks the higher of two equally covering
+    /// surfaces (the deck); otherwise the lower wins, and a strip a whole
+    /// level below replaces the layer outright.
+    fn merge(&mut self, c: &Candidate, upper: bool) -> bool {
+        let h = c.elevation;
+        if !upper {
+            if c.shoulder == 0 {
+                return false;
+            }
+            if self.shoulder == 0 || h < self.elevation - LEVEL_GAP {
+                *self = RoadLayer { road: c.road, shoulder: c.shoulder, elevation: h, parking_access: c.parking_access, white: 0, yellow: 0 };
+                return true;
+            }
+            if h > self.elevation + LEVEL_GAP {
+                return false;
+            }
+        }
+        let grade = (h - self.elevation).abs() <= 1.6;
+        let prefer_public = grade && self.parking_access && !c.parking_access && c.road > 128;
+        let wins_tie = if upper { h > self.elevation } else { h < self.elevation };
+        let prefer_coverage = (c.road, c.shoulder) > (self.road, self.shoulder)
+            || (c.road, c.shoulder) == (self.road, self.shoulder) && wins_tie;
+        let keep_public = grade && !self.parking_access && c.parking_access && self.road > 128;
+        if prefer_public || (prefer_coverage && !keep_public) {
+            if (h - self.elevation).abs() > 1.0 {
+                self.white = 0;
+                self.yellow = 0;
+            }
+            self.road = c.road;
+            self.shoulder = c.shoulder;
+            self.elevation = h;
+            self.parking_access = c.parking_access;
+        }
+        true
     }
 }
 
@@ -353,46 +446,40 @@ impl Roads {
                     let shoulder = coverage(radius + SHOULDER, distance);
                     let h = az + (bz - az) * t;
                     let p = &mut pixels[y as usize * width + x as usize];
-                    let grade = (h - p.elevation).abs() <= 1.6;
-                    let prefer_public = grade && p.parking_access && !strip.parking_access && road > 128;
-                    let prefer_coverage = (road, shoulder) > (p.road, p.shoulder)
-                        || (road, shoulder) == (p.road, p.shoulder) && h > p.elevation;
-                    let keep_public = grade && !p.parking_access && strip.parking_access && p.road > 128;
-                    if prefer_public || (prefer_coverage && !keep_public) {
-                        if (h - p.elevation).abs() > 1.0 {
-                            p.white = 0;
-                            p.yellow = 0;
-                        }
-                        p.road = road;
-                        p.shoulder = shoulder;
-                        p.elevation = h;
-                        p.parking_access = strip.parking_access;
-                    }
+                    let candidate = Candidate { road, shoulder, elevation: h, parking_access: strip.parking_access };
+                    let mut top = p.top();
+                    top.merge(&candidate, true);
+                    let in_lower = p.lower.merge(&candidate, false);
                     // Lane paint, only on this strip's straight body and only
-                    // where it shares the surface that owns the pixel.
-                    if !paint_lines || strip.marks.is_empty() || road < 255 || (h - p.elevation).abs() > 1.0 {
-                        continue;
-                    }
+                    // where it shares the surface that owns each layer.
                     let s = along * length;
-                    if s < strip.trim[0] || s > length - strip.trim[1] {
-                        continue;
-                    }
-                    let lateral = (dx * py - dy * px) / length;
-                    for mark in &strip.marks {
-                        let cross = coverage(LINE_HALF, (lateral - mark.offset).abs());
-                        let paint = if mark.dashed {
-                            let phase = (strip.dash_origin + strip.dash_direction * s - DASH * 0.5 + DASH_CYCLE * 0.5)
-                                .rem_euclid(DASH_CYCLE) - DASH_CYCLE * 0.5;
-                            cross.min(coverage(DASH * 0.5, phase.abs()))
-                        } else {
-                            cross
-                        };
-                        if mark.yellow {
-                            p.yellow = p.yellow.max(paint);
-                        } else {
-                            p.white = p.white.max(paint);
+                    if paint_lines && !strip.marks.is_empty() && road == 255
+                        && s >= strip.trim[0] && s <= length - strip.trim[1]
+                    {
+                        let lateral = (dx * py - dy * px) / length;
+                        let mut layers = [&mut top, &mut p.lower];
+                        for (k, layer) in layers.iter_mut().enumerate() {
+                            if (k == 1 && !in_lower) || (h - layer.elevation).abs() > 1.0 {
+                                continue;
+                            }
+                            for mark in &strip.marks {
+                                let cross = coverage(LINE_HALF, (lateral - mark.offset).abs());
+                                let paint = if mark.dashed {
+                                    let phase = (strip.dash_origin + strip.dash_direction * s - DASH * 0.5 + DASH_CYCLE * 0.5)
+                                        .rem_euclid(DASH_CYCLE) - DASH_CYCLE * 0.5;
+                                    cross.min(coverage(DASH * 0.5, phase.abs()))
+                                } else {
+                                    cross
+                                };
+                                if mark.yellow {
+                                    layer.yellow = layer.yellow.max(paint);
+                                } else {
+                                    layer.white = layer.white.max(paint);
+                                }
+                            }
                         }
                     }
+                    p.set_top(top);
                 }
             }
         }
@@ -453,13 +540,17 @@ impl Junction {
         let span = |c: f32| (c - r).floor().max(0.0) as usize..((c + r).ceil() as usize).min(side);
         for py in span(cy) {
             for px in span(cx) {
-                let p = &mut pixels[py * side + px];
-                if p.white == 0 && p.yellow == 0 || (p.elevation - z).abs() > 1.6 {
+                if (px as f32 - cx).hypot(py as f32 - cy) >= r {
                     continue;
                 }
-                if (px as f32 - cx).hypot(py as f32 - cy) < r {
+                let p = &mut pixels[py * side + px];
+                if (p.elevation - z).abs() <= 1.6 {
                     p.white = 0;
                     p.yellow = 0;
+                }
+                if (p.lower.elevation - z).abs() <= 1.6 {
+                    p.lower.white = 0;
+                    p.lower.yellow = 0;
                 }
             }
         }
@@ -480,8 +571,40 @@ impl Strip {
 
 #[cfg(test)]
 mod tests {
-    use super::{dash_stations, lane_marks, Link};
+    use super::{dash_stations, lane_marks, Link, Mark, Roads, Strip};
     use std::collections::HashMap;
+
+    fn strip(a: [f32; 3], b: [f32; 3]) -> Strip {
+        Strip {
+            a, b, radius: [3.5; 3], parking_access: false,
+            marks: vec![Mark { offset: 0.0, yellow: true, dashed: false }],
+            trim: [0.0, 0.0], dash_origin: 0.0, dash_direction: 1.0,
+        }
+    }
+
+    #[test]
+    fn street_under_an_overpass_keeps_its_ground_layer() {
+        // A street at ground level running north, a deck 8 m up running east.
+        let street = strip([0.0, -40.0, 0.0], [0.0, 40.0, 0.0]);
+        let deck = strip([-40.0, 0.0, 8.0], [40.0, 0.0, 8.0]);
+        for strips in [[&street, &deck], [&deck, &street]] {
+            let roads = Roads { strips: Vec::new(), by_tile: HashMap::new(), junctions: HashMap::new() };
+            // 0.5 m pixels, 80 m square centred on the crossing.
+            let pixels = roads.raster(-40.0, 40.0, 160, 160, 0.5, strips.into_iter());
+            let crossing = pixels[80 * 160 + 80];
+            assert_eq!(crossing.elevation, 8.0, "the deck stays the upper layer");
+            let ground = crossing.ground_layer(0.0).expect("street under the deck");
+            assert_eq!((ground.road, ground.elevation), (255, 0.0));
+            // The street's centre line runs on under the deck.
+            assert!(crossing.lower.yellow > 0);
+            assert_eq!(crossing.ground_layer(8.0).map(|l| l.elevation), Some(8.0));
+            // Away from the deck there is one level, and both layers agree.
+            let street_only = pixels[20 * 160 + 80];
+            assert_eq!(street_only.top(), street_only.lower);
+            // Under the deck where no street runs, the ground gets no road.
+            assert!(pixels[80 * 160 + 20].ground_layer(0.0).is_none());
+        }
+    }
 
     #[test]
     fn paint_stations_continue_over_reversed_links() {
