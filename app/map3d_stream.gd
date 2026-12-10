@@ -24,6 +24,12 @@ const STREAM_ZOOM := 0.7
 const FOLIAGE_CLOSE_PPM := 4.0
 const FOLIAGE_MID_PPM := 1.1
 const FOLIAGE_HYSTERESIS := 1.12
+## All resident tiles together may draw at most this many vegetation
+## triangles. Past it, the farthest tiles step down a level and then thin
+## evenly (see _update_foliage_lods), so street-level views stay near the
+## frame cost of the old proxies-only build while the plants nearest the
+## camera keep their full leaf cards. Clay is not part of this budget.
+const FOLIAGE_TRIANGLE_BUDGET := 3500000
 ## Close-range clay detail (the real building meshes from the local cache):
 ## tiles whose nearest point reaches this many screen pixels per metre swap
 ## their Tier 2 blocks for it, nearest first, within a triangle budget.
@@ -108,6 +114,10 @@ var _previous_center := Vector2.INF
 var _previous_zoom := 0.0
 ## Vegetation level of detail of each resident tile.
 var _tile_lod := {}
+## Even-thinning fraction the budget assigned each tile (1 = everything shown).
+var _tile_density := {}
+## Signature of the last budget assignment, so it is only redone on change.
+var _foliage_key := ""
 var _previous_viewport := Vector2.ZERO
 var _staging_bytes := 0
 var _mask_dirty := false
@@ -270,12 +280,54 @@ func _foliage_lod(xy: Vector2i, current: int, sticky := true) -> int:
 
 
 func _update_foliage_lods(full_changed: bool) -> void:
-	for xy: Vector2i in _loaded:
+	var desired := {}
+	var ppm := {}
+	var keys: Array = _loaded.keys()
+	keys.sort()
+	var key := str(_full_canopy)
+	for xy: Vector2i in keys:
 		var current: int = _tile_lod.get(xy, Scenery.Foliage.MID)
-		var lod := _foliage_lod(xy, current)
-		if lod != current or full_changed:
+		desired[xy] = _foliage_lod(xy, current)
+		ppm[xy] = _tile_pixels_per_metre(xy)
+		key += "|" + str(xy) + ":" + str(desired[xy])
+	if key == _foliage_key and not full_changed:
+		return
+	_foliage_key = key
+	# Cost of every resident tile at its wanted level, nothing thinned away.
+	var density := {}
+	var total := 0
+	for xy: Vector2i in keys:
+		density[xy] = 1.0
+		total += _scenery.foliage_triangles_for(_loaded[xy], int(desired[xy]), _full_canopy, 1.0)
+	# Over budget: sacrifice the farthest tiles first — step them down a
+	# level, then thin them evenly — until the resident set fits. The tiles
+	# nearest the camera are never touched, so close-up plants stay whole.
+	var farthest: Array = keys.duplicate()
+	farthest.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return float(ppm[a]) < float(ppm[b]))
+	var at := 0
+	while total > FOLIAGE_TRIANGLE_BUDGET and at < farthest.size():
+		var xy: Vector2i = farthest[at]
+		var lod: int = desired[xy]
+		if lod < Scenery.Foliage.FAR:
+			desired[xy] = lod + 1
+			total -= _scenery.foliage_triangles_for(_loaded[xy], lod, _full_canopy, 1.0) \
+				- _scenery.foliage_triangles_for(_loaded[xy], lod + 1, _full_canopy, 1.0)
+		elif float(density[xy]) > 0.0:
+			var before := _scenery.foliage_triangles_for(_loaded[xy], lod, _full_canopy, float(density[xy]))
+			density[xy] = float(density[xy]) * 0.5
+			if float(density[xy]) < 0.06:
+				density[xy] = 0.0
+			total -= before - _scenery.foliage_triangles_for(_loaded[xy], lod, _full_canopy, float(density[xy]))
+		else:
+			at += 1
+	for xy: Vector2i in keys:
+		var lod: int = desired[xy]
+		var den: float = density[xy]
+		if lod != int(_tile_lod.get(xy, Scenery.Foliage.MID)) \
+				or not is_equal_approx(den, float(_tile_density.get(xy, 1.0))) or full_changed:
 			_tile_lod[xy] = lod
-			_scenery.apply_lod(_loaded[xy], lod, _full_canopy)
+			_tile_density[xy] = den
+			_scenery.apply_lod(_loaded[xy], lod, _full_canopy, den)
 
 
 ## Vegetation triangles drawn by resident tiles, and the tiles at each level.
@@ -358,6 +410,7 @@ func _prioritize(center: Vector2, zoom: float, viewport_size: Vector2) -> void:
 		_loaded[xy].queue_free()
 		_loaded.erase(xy)
 		_tile_lod.erase(xy)
+		_tile_density.erase(xy)
 		_blocks_loaded.erase(xy)
 		_clay_loaded.erase(xy)
 		_atlas.set_pixel(xy.x, xy.y, Color.BLACK)
@@ -457,6 +510,7 @@ func _upload_one() -> void:
 		node.add_child(MeshData.instance(result[4], material))
 		var lod := _foliage_lod(xy, Scenery.Foliage.MID, false)
 		_tile_lod[xy] = lod
+		_tile_density[xy] = 1.0
 		_scenery.attach(result[6], node, _full_canopy, lod)
 		if not result[7].is_empty():
 			node.add_child(MeshData.instance(result[7], _blocks_material))

@@ -94,17 +94,43 @@ static func decode(raw: PackedByteArray) -> Array:
 	var counts := PackedInt32Array()
 	for slot in SLOTS:
 		counts.append(groups[slot].size() / 16)
+		groups[slot] = _spread(groups[slot])
 		groups[slot].append_array(surplus[slot])
 	return [groups, counts]
 
 
-static func _visible(lod: int, detail: bool, thinned: int, total: int) -> int:
+## Reorders one slot's thinned (canopy) records by a position hash, so
+## drawing only a prefix of them — the even thinning the stream applies
+## under its vegetation triangle budget — removes plants evenly across the
+## whole tile instead of clearing one corner of it.
+static func _spread(buffer: PackedFloat32Array) -> PackedFloat32Array:
+	var count := buffer.size() / 16
+	if count < 2:
+		return buffer
+	var order: Array = []
+	order.resize(count)
+	for i in count:
+		var key := (int(buffer[i * 16 + 3] * 4.0) * 73856093) ^ (int(buffer[i * 16 + 11] * 4.0) * 19349663) ^ (i * 83492791)
+		order[i] = [key, i]
+	order.sort_custom(func(a: Array, b: Array) -> bool: return int(a[0]) < int(b[0]))
+	var shuffled := PackedFloat32Array()
+	shuffled.resize(buffer.size())
+	for at in count:
+		var from: int = order[at][1]
+		for f in 16:
+			shuffled[at * 16 + f] = buffer[from * 16 + f]
+	return shuffled
+
+
+static func _visible(lod: int, detail: bool, thinned: int, total: int, density := 1.0) -> int:
+	if density < 1.0:
+		return clampi(int(float(thinned) * density), 0, total)
 	if lod == Foliage.CLOSE or (lod == Foliage.MID and detail) or thinned >= total:
 		return -1
 	return thinned
 
 
-func attach(data: Array, parent: Node3D, detail: bool, lod := Foliage.MID) -> void:
+func attach(data: Array, parent: Node3D, detail: bool, lod := Foliage.MID, density := 1.0) -> void:
 	if data.is_empty():
 		return
 	var groups: Array = data[0]
@@ -122,6 +148,7 @@ func attach(data: Array, parent: Node3D, detail: bool, lod := Foliage.MID) -> vo
 			node.set_meta(FOLIAGE_META, slot - PROPS)
 			node.set_meta("canopy_count", counts[slot])
 			node.set_meta("lod", lod)
+			node.set_meta("density", density)
 		else:
 			if _meshes.is_empty():
 				_build_meshes()
@@ -130,7 +157,7 @@ func attach(data: Array, parent: Node3D, detail: bool, lod := Foliage.MID) -> vo
 		instances.instance_count = buffer.size() / 16
 		instances.buffer = buffer
 		if slot >= PROPS:
-			instances.visible_instance_count = _visible(lod, detail, counts[slot], instances.instance_count)
+			instances.visible_instance_count = _visible(lod, detail, counts[slot], instances.instance_count, density)
 		node.multimesh = instances
 		if slot != 5:
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -138,7 +165,9 @@ func attach(data: Array, parent: Node3D, detail: bool, lod := Foliage.MID) -> vo
 
 
 ## Swaps every vegetation MultiMesh under a tile to another level of detail.
-func apply_lod(parent: Node3D, lod: int, detail: bool) -> void:
+## Density below 1 draws only that fraction of the tile's thinned plants,
+## spread evenly over the tile by decode's record order.
+func apply_lod(parent: Node3D, lod: int, detail: bool, density := 1.0) -> void:
 	for child in parent.get_children():
 		var node := child as MultiMeshInstance3D
 		if node == null or not node.has_meta(FOLIAGE_META):
@@ -147,7 +176,8 @@ func apply_lod(parent: Node3D, lod: int, detail: bool) -> void:
 		if int(node.get_meta("lod")) != lod:
 			instances.mesh = _foliage.mesh(int(node.get_meta(FOLIAGE_META)), lod)
 			node.set_meta("lod", lod)
-		instances.visible_instance_count = _visible(lod, detail, int(node.get_meta("canopy_count")), instances.instance_count)
+		node.set_meta("density", density)
+		instances.visible_instance_count = _visible(lod, detail, int(node.get_meta("canopy_count")), instances.instance_count, density)
 
 
 ## Vegetation triangles drawn under a tile at its current level of detail.
@@ -160,6 +190,22 @@ func foliage_triangles(parent: Node3D) -> int:
 		var instances := node.multimesh
 		var shown := instances.instance_count if instances.visible_instance_count < 0 else instances.visible_instance_count
 		total += shown * _foliage.triangles(int(node.get_meta(FOLIAGE_META)), int(node.get_meta("lod")))
+	return total
+
+
+## Vegetation triangles a tile would draw at a given level and density,
+## without changing anything: the stream's budget works from this.
+func foliage_triangles_for(parent: Node3D, lod: int, detail: bool, density: float) -> int:
+	var total := 0
+	for child in parent.get_children():
+		var node := child as MultiMeshInstance3D
+		if node == null or not node.has_meta(FOLIAGE_META):
+			continue
+		var instances := node.multimesh
+		var shown := _visible(lod, detail, int(node.get_meta("canopy_count")), instances.instance_count, density)
+		if shown < 0:
+			shown = instances.instance_count
+		total += shown * _foliage.triangles(int(node.get_meta(FOLIAGE_META)), lod)
 	return total
 
 

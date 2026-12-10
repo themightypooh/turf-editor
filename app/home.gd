@@ -12,6 +12,8 @@ extends Control
 
 signal open_room(dir: String)
 
+const IslandMapWindow := preload("res://app/map3d_window.gd")
+
 const BG0 := Color("0b0c10")
 const BG1 := Color("121419")
 const BG2 := Color("191c22")
@@ -246,6 +248,7 @@ func _build_first_run() -> void:
 	var start_row := UITheme.row(8)
 	start_row.add_child(_new_building_btn())
 	start_row.add_child(_open_area_btn())
+	start_row.add_child(_island_btn())
 	col.add_child(_onboard_card(2, "Create your first scene",
 			"Open the 3D editor to shape layouts, style exteriors & interiors, and drop props from your game. Open area edits a real block.",
 			start_row, true))
@@ -335,7 +338,15 @@ func _open_area_btn() -> Button:
 	return b
 
 
+func _island_btn() -> Button:
+	var b := UITheme.button("Island map", "", "Open the whole island as a 3D map and fly it")
+	b.custom_minimum_size.y = 32
+	b.pressed.connect(_open_island)
+	return b
+
+
 var _area_win: AreaOpen
+var _island_win: Window
 
 
 func _open_area() -> void:
@@ -348,6 +359,17 @@ func _open_area() -> void:
 	_area_win = w
 	add_child(w)
 	w.picked.connect(func(dir: String): open_room.emit(dir))
+
+
+func _open_island() -> void:
+	## One island window, same rule as the area picker: a second click brings it forward.
+	if is_instance_valid(_island_win) and not _island_win.is_queued_for_deletion():
+		_island_win.show()
+		_island_win.grab_focus()
+		return
+	var w := IslandMapWindow.new()
+	_island_win = w
+	add_child(w)
 
 
 ## STATE B - assets loaded, no rooms yet: step 1 collapses to a checked row, the
@@ -367,6 +389,7 @@ func _build_first_building() -> void:
 	_flow.add_theme_constant_override("v_separation", 16)
 	_flow.add_child(_new_card())
 	_flow.add_child(_area_card())
+	_flow.add_child(_island_card())
 	var cc := CenterContainer.new()
 	cc.add_child(_flow)
 	col.add_child(cc)
@@ -415,6 +438,7 @@ func _build_rooms_grid() -> void:
 	col.add_child(_flow)
 	_flow.add_child(_new_card())
 	_flow.add_child(_area_card())
+	_flow.add_child(_island_card())
 	for r in _rooms:
 		_flow.add_child(_room_card(RoomDoc.rooms_dir().path_join(r)))
 
@@ -499,6 +523,31 @@ func _area_card() -> Control:
 	cc.add_child(v)
 	b.add_child(cc)
 	b.pressed.connect(_open_area)
+	return b
+
+
+func _island_card() -> Control:
+	var b := _card_shell("Fly the whole baked island in 3D — zoom in and the detail streams in")
+	var cc := CenterContainer.new()
+	cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var v := UITheme.col(6)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var l := Label.new()
+	l.text = "Island map"
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", 16)
+	l.add_theme_color_override("font_color", TEXT)
+	v.add_child(l)
+	var d := Label.new()
+	d.text = "The whole island, in 3D"
+	d.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	d.add_theme_font_size_override("font_size", 12)
+	d.add_theme_color_override("font_color", TEXT2)
+	v.add_child(d)
+	cc.add_child(v)
+	b.add_child(cc)
+	b.pressed.connect(_open_island)
 	return b
 
 
