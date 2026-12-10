@@ -57,6 +57,13 @@ pub fn build(args: &[PathBuf]) -> Result<()> {
         return match world_args {
             [] => super::world3d::render_island(&[]),
             [flag] if flag.as_os_str() == "--repack" => super::world3d::repack_island(),
+            [flag, region, out, rest @ ..] if flag.as_os_str() == "--placement-check" && rest.len() <= 1 => {
+                let ppm = match rest.first() {
+                    Some(v) => v.to_str().and_then(|v| v.parse().ok()).ok_or_else(|| invalid("Invalid px_per_m"))?,
+                    None => 1.0,
+                };
+                super::placecheck::check(parse_region(region)?, out, ppm)
+            }
             regions if regions.len() % 2 == 0 && regions.chunks_exact(2).all(|r| r[0].as_os_str() == "--region") => {
                 let bounds = regions.chunks_exact(2).map(|r| parse_region(&r[1])).collect::<Result<Vec<_>>>()?;
                 super::world3d::render_island(&bounds)

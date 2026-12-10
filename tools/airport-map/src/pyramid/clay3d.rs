@@ -64,7 +64,7 @@ fn colour(n: Point, z: f64, base: f64, top: f64) -> [u8; 3] {
 
 /// Lanes bucketed on a coarse grid, so a face is tested only against the
 /// lanes near it.
-struct LaneGrid<'a> {
+pub(super) struct LaneGrid<'a> {
     lanes: &'a [Lane],
     cells: HashMap<(i32, i32), Vec<u32>>,
 }
@@ -72,7 +72,7 @@ struct LaneGrid<'a> {
 const LANE_CELL: f32 = 16.0;
 
 impl<'a> LaneGrid<'a> {
-    fn new(lanes: &'a [Lane]) -> Self {
+    pub(super) fn new(lanes: &'a [Lane]) -> Self {
         let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
         for (i, lane) in lanes.iter().enumerate() {
             let r = lane.radius.iter().copied().fold(0.0f32, f32::max);
@@ -89,7 +89,7 @@ impl<'a> LaneGrid<'a> {
     /// What a face centred at `p` is to the lanes around it. An upward face
     /// on a lane's own surface is its road deck (bridges, ramps, overpasses)
     /// and stays; anything else inside the vehicle envelope is cut.
-    fn classify(&self, p: Point, upward: bool) -> LaneUse {
+    pub(super) fn classify(&self, p: Point, upward: bool) -> LaneUse {
         let (x, y, z) = (p[0] as f32, p[1] as f32, p[2] as f32);
         let key = ((x / LANE_CELL).floor() as i32, (y / LANE_CELL).floor() as i32);
         let Some(near) = self.cells.get(&key) else { return LaneUse::Clear };
@@ -110,7 +110,7 @@ impl<'a> LaneGrid<'a> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum LaneUse {
+pub(super) enum LaneUse {
     Clear,
     Road,
     Cut,
