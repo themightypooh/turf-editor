@@ -4,6 +4,8 @@ extends Window
 
 signal picked(dir: String)
 
+const IslandMapWindow := preload("res://app/map3d_window.gd")
+
 ## [label, radius in metres, what it is]
 const SIZES := [
 	["S", 20.0, "One shop or house"],
@@ -23,6 +25,7 @@ var _query: LineEdit
 var _list: ItemList
 var _map: _Map
 var _open_btn: Button
+var _island_win: Window
 var _hits: Array = []
 var _radius := 40.0
 var _indexed := false
@@ -64,7 +67,7 @@ func _ready() -> void:
 	var go := UITheme.button("Find", "", "Find a model, interior or coordinates and jump the map there")
 	go.pressed.connect(_search)
 	top.add_child(go)
-	var overview := UITheme.button("Leonida overview", "", "Back to the whole map of Leonida (keeps the circle where it is)")
+	var overview := UITheme.button("Leonida overview", "", "Open the whole island as a 3D map")
 	overview.pressed.connect(_show_overview)
 	top.add_child(overview)
 
@@ -231,8 +234,15 @@ func _close() -> void:
 
 ## ---------------------------------------------------------------- picking
 func _show_overview() -> void:
-	_map.fit()
-	_refresh_readout()
+	## The overview is the 3D island map now. One window only: a second
+	## press brings it forward, same rule as the home screen's island entry.
+	if is_instance_valid(_island_win) and not _island_win.is_queued_for_deletion():
+		_island_win.show()
+		_island_win.grab_focus()
+		return
+	var w := IslandMapWindow.new()
+	_island_win = w
+	add_child(w)
 
 
 func _set_radius(r: float) -> void:
