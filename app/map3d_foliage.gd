@@ -14,6 +14,14 @@ static var _bin := ""
 ## foliage.bin on disk: res:// in the editor; the shipped exe excludes it
 ## from its PCK, so there it is read from the project folder one level up
 ## from the exe's build\ folder (same rule as map3d.gd's data_root()).
+## The island quadtree hands over its data folder: a foliage.bin there wins,
+## so the plants always come from the same folder as the map they stand on.
+static func prefer_dir(dir: String) -> void:
+	var beside := dir.path_join("foliage.bin")
+	if FileAccess.file_exists(beside):
+		_bin = beside
+
+
 static func bin_path() -> String:
 	if _bin == "":
 		_bin = PATH
@@ -65,12 +73,22 @@ const SHADER := """
 shader_type spatial;
 render_mode cull_disabled, specular_disabled;
 uniform sampler2D mask : hint_default_white, filter_linear_mipmap, repeat_disable;
+/// Level cross-fade from the island quadtree (see map3d_blocks.gdshader);
+/// 1.0, the default, draws everything.
+instance uniform float fade = 1.0;
+float level_dither(vec2 frag) {
+	return fract(52.9829189 * fract(dot(frag, vec2(0.06711056, 0.00583715))));
+}
 varying float leaf;
 void vertex() {
 	leaf = COLOR.a;
 	COLOR.rgb *= INSTANCE_CUSTOM.rgb;
 }
 void fragment() {
+	float level_d = level_dither(FRAGCOORD.xy);
+	if (fade < 0.0 ? level_d < 1.0 + fade : level_d >= fade) {
+		discard;
+	}
 	if (leaf > 0.5) {
 		float a = texture(mask, UV).r;
 		// Mips average the outline away: lift distant coverage a little.
@@ -130,7 +148,9 @@ func mesh(slot: int, lod: int) -> ArrayMesh:
 
 ## Triangles in one instance of a form at a level of detail.
 func triangles(slot: int, lod: int) -> int:
-	return mesh(slot, lod).surface_get_array_index_len(0) / 3
+	var m := mesh(slot, lod)
+	# A missing foliage.bin leaves empty meshes; they draw nothing.
+	return 0 if m.get_surface_count() == 0 else m.surface_get_array_index_len(0) / 3
 
 
 func _load() -> void:

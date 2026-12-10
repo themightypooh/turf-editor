@@ -10,6 +10,7 @@ extends Node3D
 
 const Mesh3 := preload("res://app/map3d_mesh.gd")
 const GroundShader := preload("res://app/map3d_ground.gdshader")
+const Scenery := preload("res://app/map3d_scenery.gd")
 ## Refine a node when its geometric error covers more pixels than this.
 const SSE_PX := 6.0
 const HYSTERESIS := 1.25
@@ -35,6 +36,15 @@ const SKIRT_M := [40.0, 24.0, 16.0]
 ## Roots refine at 0.5 px/m; 2 m texels are enough for them.
 const ROOT_TEXTURE := 520
 const HEIGHT_SIDE := 129
+## Trees and props (the detail nodes' .scenery): the same levels of detail
+## and vegetation triangle budget the old tile stream used, measured in
+## pixels per metre at the node.
+const FOLIAGE_CLOSE_PPM := 4.0
+const FOLIAGE_MID_PPM := 1.1
+const FOLIAGE_HYSTERESIS := 1.12
+const FOLIAGE_TRIANGLE_BUDGET := 3500000
+## Every leaf card of a mid-detail plant is drawn from this zoom on.
+const FULL_CANOPY_ZOOM := 3.0
 
 class QNode:
 	var id := ""
@@ -63,6 +73,11 @@ class QNode:
 	var shown := 1.0
 	var meshes: Array[GeometryInstance3D] = []
 	var used := 0
+	## Trees and props baked for this node (detail level only).
+	var scenery_count := 0
+	var scenery: Node3D
+	var foliage_lod := 1
+	var foliage_density := 1.0
 
 var _dir := ""
 var _roots: Array[QNode] = []
@@ -83,6 +98,9 @@ var _fade_ms := 0
 var _pinned_total := 0
 var _pinned_loaded := 0
 var _pinned_triangles := 0
+var _scenery := Scenery.new()
+var _full_canopy := false
+var _foliage_key := ""
 ## Per-frame proof numbers, read by the gate probe.
 var holes := 0
 var fallback_nodes := 0
@@ -111,6 +129,7 @@ func setup(data_dir: String, manifest: Dictionary, origin: Vector2, materials: A
 		n.size = float(b[2]) - float(b[0])
 		n.error_m = float(row.error_m)
 		n.triangles = int(row.triangles)
+		n.scenery_count = int(row.get("scenery", 0))
 		by_id[n.id] = n
 		_all.append(n)
 	for n in _all:
@@ -136,12 +155,19 @@ func setup(data_dir: String, manifest: Dictionary, origin: Vector2, materials: A
 		n.pinned = true
 		_pinned_total += 1
 		_pinned_triangles += n.triangles
+	# Plant meshes come from foliage.bin beside this map's nodes. Loading it
+	# here (behind the loading screen) and warming the species table keeps
+	# the worker threads' scenery decode free of lazy shared state.
+	Scenery.Foliage.prefer_dir(data_dir)
+	Scenery.Foliage.form(0, 0)
+	_scenery.prepare()
 	return not _roots.is_empty()
 
 
 func set_night(night: float, ocean: Color) -> void:
 	_night = night
 	_ocean = ocean
+	_scenery.set_night(night)
 	for n in _all:
 		if n.ground != null:
 			n.ground.set_shader_parameter("night", night)
@@ -157,7 +183,7 @@ func load_progress() -> Vector2:
 	return Vector2(_wanted_loaded + _pinned_loaded, maxi(1, _wanted_total + _pinned_total))
 
 
-func update_view(_center: Vector2, _zoom: float, view_size: Vector2) -> void:
+func update_view(_center: Vector2, zoom: float, view_size: Vector2) -> void:
 	_frame += 1
 	var camera := get_viewport().get_camera_3d()
 	if camera == null:
@@ -232,6 +258,7 @@ func update_view(_center: Vector2, _zoom: float, view_size: Vector2) -> void:
 		else:
 			_show(n, -maxf(n.fade, 0.001))
 	_drawn = draw
+	_update_foliage(camera, view_size.y, zoom >= FULL_CANOPY_ZOOM)
 	_dispatch()
 	_evict()
 	if not _ready_once and holes == 0 and fallback_nodes == 0 and _wanted_loaded == _wanted_total:
@@ -412,11 +439,21 @@ func _decode(n: QNode) -> void:
 		var r: Array = ranges[1][i]
 		surfaces.append(Mesh3.blocks_godot(body, ranges[0], r[0], r[1]) if r[1] > 0 else [])
 	var step := n.size / float(HEIGHT_SIDE - 1)
+	# Trees and props are optional: a missing or unreadable .scenery costs
+	# the node its plants, never its buildings or ground.
+	var scenery := []
+	if n.scenery_count > 0:
+		var records := Mesh3.read_packed(base + ".scenery", n.scenery_count * Scenery.STRIDE)
+		if records.size() == n.scenery_count * Scenery.STRIDE:
+			scenery = Scenery.decode(records)
+		if scenery.is_empty():
+			push_warning("Could not read trees and props for island node %s." % n.id)
 	n.heights = heights
 	n.decoded = {
 		"image": image,
 		"ground": _with_skirt(Mesh3.terrain(heights, HEIGHT_SIDE, HEIGHT_SIDE, step, 8.0 / 1040.0), SKIRT_M[n.level]),
 		"surfaces": surfaces,
+		"scenery": scenery,
 	}
 
 
@@ -496,6 +533,18 @@ func _upload() -> void:
 			blocks.mesh = payload
 			n.body.add_child(blocks)
 			n.meshes.append(blocks)
+		var scenery: Array = n.decoded.get("scenery", [])
+		if not scenery.is_empty():
+			# A child of the body: it shows, hides and cross-fades with the node.
+			n.scenery = Node3D.new()
+			n.scenery.name = "scenery"
+			n.body.add_child(n.scenery)
+			n.foliage_lod = Scenery.Foliage.FAR
+			n.foliage_density = 1.0
+			_scenery.attach(scenery, n.scenery, _full_canopy, n.foliage_lod)
+			for child in n.scenery.get_children():
+				n.meshes.append(child as GeometryInstance3D)
+			_foliage_key = ""
 		add_child(n.body)
 		n.decoded = {}
 		n.state = 3
@@ -520,6 +569,7 @@ func _evict() -> void:
 			return
 		n.body.queue_free()
 		n.body = null
+		n.scenery = null
 		n.meshes = []
 		n.ground = null
 		n.heights = PackedFloat32Array()
@@ -546,6 +596,87 @@ func ground_height(point: Vector2) -> float:
 	var top := lerpf(h[y * HEIGHT_SIDE + x], h[y * HEIGHT_SIDE + x + 1], t.x)
 	var bottom := lerpf(h[(y + 1) * HEIGHT_SIDE + x], h[(y + 1) * HEIGHT_SIDE + x + 1], t.x)
 	return lerpf(top, bottom, t.y)
+
+
+## Plants' level of detail by the node's on-screen scale, as the old stream
+## chose it per tile; sticky levels need a clear change to switch back.
+func _foliage_lod(ppm: float, current: int, sticky := true) -> int:
+	var up := FOLIAGE_HYSTERESIS if sticky else 1.0
+	var close := FOLIAGE_CLOSE_PPM * (1.0 / up if current == Scenery.Foliage.CLOSE else up)
+	var mid := FOLIAGE_MID_PPM * (1.0 / up if current <= Scenery.Foliage.MID else up)
+	if ppm >= close:
+		return Scenery.Foliage.CLOSE
+	return Scenery.Foliage.MID if ppm >= mid else Scenery.Foliage.FAR
+
+
+## Levels of detail for the drawn nodes' plants under one triangle budget:
+## over it, the farthest nodes step down first, then thin evenly, so the
+## nearest plants stay whole. Same rule as the old tile stream.
+func _update_foliage(camera: Camera3D, view_h: float, full: bool) -> void:
+	var full_changed := full != _full_canopy
+	_full_canopy = full
+	var nodes: Array[QNode] = []
+	for n in _drawn:
+		if n.scenery != null:
+			nodes.append(n)
+	for n in _leaving:
+		if n.scenery != null and not nodes.has(n):
+			nodes.append(n)
+	if nodes.is_empty():
+		return
+	var desired := {}
+	var ppm := {}
+	var key := str(full)
+	for n in nodes:
+		ppm[n] = _pixels_per_metre(n, camera, view_h)
+		desired[n] = _foliage_lod(float(ppm[n]), n.foliage_lod)
+		key += "|%s:%d" % [n.id, int(desired[n])]
+	if key == _foliage_key and not full_changed:
+		return
+	_foliage_key = key
+	var density := {}
+	var total := 0
+	for n in nodes:
+		density[n] = 1.0
+		total += _scenery.foliage_triangles_for(n.scenery, int(desired[n]), full, 1.0)
+	var farthest := nodes.duplicate()
+	farthest.sort_custom(func(a: QNode, b: QNode) -> bool: return float(ppm[a]) < float(ppm[b]))
+	var at := 0
+	while total > FOLIAGE_TRIANGLE_BUDGET and at < farthest.size():
+		var n: QNode = farthest[at]
+		var lod: int = desired[n]
+		if lod < Scenery.Foliage.FAR:
+			desired[n] = lod + 1
+			total -= _scenery.foliage_triangles_for(n.scenery, lod, full, 1.0) \
+				- _scenery.foliage_triangles_for(n.scenery, lod + 1, full, 1.0)
+		elif float(density[n]) > 0.0:
+			var before := _scenery.foliage_triangles_for(n.scenery, lod, full, float(density[n]))
+			density[n] = float(density[n]) * 0.5
+			if float(density[n]) < 0.06:
+				density[n] = 0.0
+			total -= before - _scenery.foliage_triangles_for(n.scenery, lod, full, float(density[n]))
+		else:
+			at += 1
+	for n in nodes:
+		var lod: int = desired[n]
+		var den: float = density[n]
+		if lod != n.foliage_lod or not is_equal_approx(den, n.foliage_density) or full_changed:
+			n.foliage_lod = lod
+			n.foliage_density = den
+			_scenery.apply_lod(n.scenery, lod, full, den)
+
+
+## Vegetation triangles the drawn nodes put on screen, and nodes per level
+## of detail (close, mid, far); read by probes like the old stream's.
+func foliage_stats() -> Array:
+	var triangles := 0
+	var levels := [0, 0, 0]
+	for n in _drawn:
+		if n.scenery == null:
+			continue
+		triangles += _scenery.foliage_triangles(n.scenery)
+		levels[n.foliage_lod] += 1
+	return [triangles, levels]
 
 
 func drawn_levels() -> Array:

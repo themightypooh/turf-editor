@@ -18,11 +18,43 @@ const PALM := Color("#789459")
 const METAL := Color("#7d8b8b")
 const WOOD := Color("#9b8061")
 
+## Level cross-fade from the island quadtree, the same dither as its
+## buildings and ground (map3d_blocks.gdshader): positive draws the arriving
+## pattern, negative its complement. The default 1.0 draws everything, so the
+## old tile stream, which never sets it, is unchanged.
+const FADE := """
+instance uniform float fade = 1.0;
+float level_dither(vec2 frag) {
+	return fract(52.9829189 * fract(dot(frag, vec2(0.06711056, 0.00583715))));
+}
+"""
+const FADE_DISCARD := """
+	float level_d = level_dither(FRAGCOORD.xy);
+	if (fade < 0.0 ? level_d < 1.0 + fade : level_d >= fade) {
+		discard;
+	}
+"""
+## Props: vertex colour (times the instance shade) as sRGB albedo, as the
+## StandardMaterial3D they used before, plus the cross-fade.
+const PROP_SHADER := """
+shader_type spatial;
+render_mode specular_disabled;
+""" + FADE + """
+void fragment() {
+""" + FADE_DISCARD + """
+	vec3 c = COLOR.rgb;
+	ALBEDO = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+	ROUGHNESS = 1.0;
+}
+"""
+
 const LAMP_SHADER := """
 shader_type spatial;
 render_mode specular_disabled;
 uniform float night = 0.0;
+""" + FADE + """
 void fragment() {
+""" + FADE_DISCARD + """
 	ALBEDO = COLOR.rgb;
 	ROUGHNESS = 1.0;
 	EMISSION = vec3(0.87, 0.84, 0.71) * (1.0 - COLOR.a) * night * 1.65;
@@ -210,11 +242,7 @@ func foliage_triangles_for(parent: Node3D, lod: int, detail: bool, density: floa
 
 
 func _build_meshes() -> void:
-	var material := StandardMaterial3D.new()
-	material.vertex_color_use_as_albedo = true
-	material.vertex_color_is_srgb = true
-	material.roughness = 1.0
-	material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	var material := _shader_material(PROP_SHADER)
 	_lamp = _shader_material(LAMP_SHADER)
 	set_night(_night)
 	for kind in PROPS:
