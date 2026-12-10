@@ -61,6 +61,9 @@ Small 40 x 40 m, Medium 80 x 80 m, Large 160 x 160 m, Huge 300 x 300 m, each wit
 (Loader change in `app/area.gd` `load_near` / `count_near` and the outline in `app/area_open.gd`
 `_Map._draw`: not built yet.)
 
+No "Find a spot" step and no search box on the map picker: you click the map to put the square
+there. No coordinate readout either. What is left to choose is the size, then Open area.
+
 ## Open UI/UX questions
 
 - Editor layout: which panels are on screen and where
