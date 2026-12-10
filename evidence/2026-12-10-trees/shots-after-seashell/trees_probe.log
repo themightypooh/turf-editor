@@ -1,0 +1,15 @@
+SHOT park_z2_h120 settled=true
+FOLIAGE park_z2_h120 tris=0 close=0 mid=0 far=0
+SHOT downtown_z4 settled=true
+FOLIAGE downtown_z4 tris=0 close=0 mid=0 far=0
+SHOT downtown_z6_low settled=true
+FOLIAGE downtown_z6_low tris=0 close=0 mid=0 far=0
+SHOT downtown_z9_street settled=true
+FOLIAGE downtown_z9_street tris=0 close=0 mid=0 far=0
+SHOT seashell_z2 settled=true
+FOLIAGE seashell_z2 tris=3423167 close=0 mid=6 far=10
+SHOT seashell_z6 settled=true
+FOLIAGE seashell_z6 tris=3495923 close=1 mid=0 far=7
+SHOT seashell_z9_street settled=true
+FOLIAGE seashell_z9_street tris=3495923 close=1 mid=0 far=7
+TREES DONE

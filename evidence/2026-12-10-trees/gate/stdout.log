@@ -1,0 +1,74 @@
+Godot Engine v4.7.2.stable.mono.official.ed1daf0bf - https://godotengine.org
+Vulkan 1.4.357 - Forward+ - Using Device #0: NVIDIA - NVIDIA GeForce RTX 5060 Ti
+
+STEP1 cover lifted=true after 5729 ms resident=453 tri=43245499 vram_mb=4809
+PATH rep=0 overview     settled=true ms=1323 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=4.2 max=10.2 drawn=[266, 0, 0] res=453 tri=43245499
+PATH rep=0 z0.7         settled=true ms=908 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=29.7 max=34.9 drawn=[257, 36, 0] res=460 tri=48353217
+PATH rep=0 z3           settled=true ms=919 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=8.4 max=13.3 drawn=[265, 0, 16] res=460 tri=48353217
+PATH rep=0 z6           settled=true ms=957 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=2.1 max=12.1 drawn=[265, 0, 16] res=460 tri=48353217
+PATH rep=0 z8           settled=true ms=911 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=2.2 max=4.2 drawn=[265, 2, 8] res=460 tri=48353217
+PATH rep=0 street       settled=true ms=910 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=2.7 max=5.0 drawn=[265, 2, 8] res=460 tri=48353217
+PATH rep=0 out_z2       settled=true ms=1031 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=5.4 max=6.4 drawn=[262, 9, 28] res=460 tri=48353217
+PATH rep=0 out_overview settled=true ms=1299 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=4.4 max=9.4 drawn=[266, 0, 0] res=460 tri=48353217
+COLD rep=0 cold_airport_z8  settled=true ms=1005 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 p95=2.0 drawn=[265, 0, 16]
+COLD rep=0 cold_downtown_z8 settled=true ms=562 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 p95=2.4 drawn=[265, 2, 8]
+COLD rep=0 cold_overview    settled=true ms=1039 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 p95=3.1 drawn=[266, 0, 0]
+PATH rep=1 overview     settled=true ms=768 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=2.8 max=2.8 drawn=[266, 0, 0] res=461 tri=48908466
+PATH rep=1 z0.7         settled=true ms=897 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=2.1 max=22.0 drawn=[257, 36, 0] res=462 tri=49548513
+PATH rep=1 z3           settled=true ms=967 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=7.9 max=12.3 drawn=[265, 0, 16] res=462 tri=49548513
+PATH rep=1 z6           settled=true ms=1007 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=2.1 max=4.3 drawn=[265, 0, 16] res=462 tri=49548513
+PATH rep=1 z8           settled=true ms=954 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=2.2 max=4.3 drawn=[265, 2, 8] res=462 tri=49548513
+PATH rep=1 street       settled=true ms=962 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=2.4 max=4.7 drawn=[265, 2, 8] res=462 tri=49548513
+PATH rep=1 out_z2       settled=true ms=1075 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=5.2 max=6.1 drawn=[262, 9, 28] res=462 tri=49548513
+PATH rep=1 out_overview settled=true ms=1371 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=29.0 max=31.7 drawn=[266, 0, 0] res=466 tri=52296470
+COLD rep=1 cold_airport_z8  settled=true ms=453 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 p95=1.9 drawn=[265, 0, 16]
+COLD rep=1 cold_downtown_z8 settled=true ms=807 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 p95=2.0 drawn=[265, 2, 8]
+COLD rep=1 cold_overview    settled=true ms=1209 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 p95=2.4 drawn=[266, 0, 0]
+PATH rep=2 overview     settled=true ms=770 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=3.1 max=3.1 drawn=[266, 0, 0] res=466 tri=52296470
+PATH rep=2 z0.7         settled=true ms=901 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=2.5 max=2.5 drawn=[257, 36, 0] res=466 tri=52296470
+PATH rep=2 z3           settled=true ms=971 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=10.1 max=13.7 drawn=[265, 0, 16] res=466 tri=52296470
+PATH rep=2 z6           settled=true ms=1003 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=2.7 max=4.8 drawn=[265, 0, 16] res=466 tri=52296470
+PATH rep=2 z8           settled=true ms=969 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=2.3 max=4.9 drawn=[265, 2, 8] res=466 tri=52296470
+PATH rep=2 street       settled=true ms=965 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=2.5 max=4.5 drawn=[265, 2, 8] res=466 tri=52296470
+PATH rep=2 out_z2       settled=true ms=1073 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=5.2 max=6.0 drawn=[262, 9, 28] res=466 tri=52296470
+PATH rep=2 out_overview settled=true ms=1384 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=4.1 max=9.4 drawn=[266, 0, 0] res=466 tri=52296470
+COLD rep=2 cold_airport_z8  settled=true ms=458 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 p95=1.9 drawn=[265, 0, 16]
+COLD rep=2 cold_downtown_z8 settled=true ms=815 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 p95=2.1 drawn=[265, 2, 8]
+COLD rep=2 cold_overview    settled=true ms=1172 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 p95=3.2 drawn=[266, 0, 0]
+PATH rep=3 overview     settled=true ms=755 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=2.6 max=2.6 drawn=[266, 0, 0] res=466 tri=52296470
+PATH rep=3 z0.7         settled=true ms=895 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=1.9 max=1.9 drawn=[257, 36, 0] res=466 tri=52296470
+PATH rep=3 z3           settled=true ms=973 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=8.4 max=12.3 drawn=[265, 0, 16] res=466 tri=52296470
+PATH rep=3 z6           settled=true ms=999 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=3.6 max=7.0 drawn=[265, 0, 16] res=466 tri=52296470
+PATH rep=3 z8           settled=true ms=968 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=2.1 max=4.1 drawn=[265, 2, 8] res=466 tri=52296470
+PATH rep=3 street       settled=true ms=955 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=3.3 max=4.9 drawn=[265, 2, 8] res=466 tri=52296470
+PATH rep=3 out_z2       settled=true ms=1140 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=5.3 max=5.8 drawn=[262, 9, 28] res=466 tri=52296470
+PATH rep=3 out_overview settled=true ms=1362 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=5.5 max=10.3 drawn=[266, 0, 0] res=466 tri=52296470
+COLD rep=3 cold_airport_z8  settled=true ms=462 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 p95=2.0 drawn=[265, 0, 16]
+COLD rep=3 cold_downtown_z8 settled=true ms=807 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 p95=2.7 drawn=[265, 2, 8]
+COLD rep=3 cold_overview    settled=true ms=1185 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 p95=2.9 drawn=[266, 0, 0]
+PATH rep=4 overview     settled=true ms=761 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=3.3 max=3.3 drawn=[266, 0, 0] res=466 tri=52296470
+PATH rep=4 z0.7         settled=true ms=894 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=2.6 max=2.7 drawn=[257, 36, 0] res=466 tri=52296470
+PATH rep=4 z3           settled=true ms=988 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=10.3 max=12.7 drawn=[265, 0, 16] res=466 tri=52296470
+PATH rep=4 z6           settled=true ms=988 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=2.2 max=4.0 drawn=[265, 0, 16] res=466 tri=52296470
+PATH rep=4 z8           settled=true ms=988 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=2.1 max=4.3 drawn=[265, 2, 8] res=466 tri=52296470
+PATH rep=4 street       settled=true ms=953 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=2.3 max=4.5 drawn=[265, 2, 8] res=466 tri=52296470
+PATH rep=4 out_z2       settled=true ms=1117 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=5.5 max=6.4 drawn=[262, 9, 28] res=466 tri=52296470
+PATH rep=4 out_overview settled=true ms=1471 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 pops=0 p95=8.8 max=11.3 drawn=[266, 0, 0] res=466 tri=52296470
+COLD rep=4 cold_airport_z8  settled=true ms=460 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 p95=1.8 drawn=[265, 0, 16]
+COLD rep=4 cold_downtown_z8 settled=true ms=766 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 p95=3.0 drawn=[265, 2, 8]
+COLD rep=4 cold_overview    settled=true ms=1238 holeF=0 px8=0 settlePx=0 treeH=0 fbF=0 p95=3.9 drawn=[266, 0, 0]
+PATH rep=5 overview     settled=true ms=285 holeF=0 px8=0 settlePx=-1 treeH=0 fbF=0 pops=0 p95=17.1 max=17.1 drawn=[266, 0, 0] res=466 tri=52296470
+PATH rep=5 z0.7         settled=true ms=882 holeF=0 px8=0 settlePx=-1 treeH=0 fbF=0 pops=0 p95=17.8 max=17.9 drawn=[257, 36, 0] res=466 tri=52296470
+PATH rep=5 z3           settled=true ms=968 holeF=0 px8=0 settlePx=-1 treeH=0 fbF=0 pops=0 p95=21.2 max=36.3 drawn=[265, 0, 16] res=466 tri=52296470
+PATH rep=5 z6           settled=true ms=965 holeF=0 px8=0 settlePx=-1 treeH=0 fbF=0 pops=0 p95=17.0 max=17.1 drawn=[265, 0, 16] res=466 tri=52296470
+PATH rep=5 z8           settled=true ms=951 holeF=0 px8=0 settlePx=-1 treeH=0 fbF=0 pops=0 p95=17.1 max=33.0 drawn=[265, 2, 8] res=466 tri=52296470
+PATH rep=5 street       settled=true ms=949 holeF=0 px8=0 settlePx=-1 treeH=0 fbF=0 pops=0 p95=17.0 max=31.1 drawn=[265, 2, 8] res=466 tri=52296470
+PATH rep=5 out_z2       settled=true ms=1085 holeF=0 px8=0 settlePx=-1 treeH=0 fbF=0 pops=0 p95=17.3 max=30.7 drawn=[262, 9, 28] res=466 tri=52296470
+PATH rep=5 out_overview settled=true ms=981 holeF=0 px8=0 settlePx=-1 treeH=0 fbF=0 pops=0 p95=17.1 max=30.8 drawn=[266, 0, 0] res=466 tri=52296470
+COLD rep=5 cold_airport_z8  settled=true ms=830 holeF=0 px8=0 settlePx=-1 treeH=0 fbF=0 p95=17.0 drawn=[265, 0, 16]
+COLD rep=5 cold_downtown_z8 settled=true ms=819 holeF=0 px8=0 settlePx=-1 treeH=0 fbF=0 p95=17.0 drawn=[265, 2, 8]
+COLD rep=5 cold_overview    settled=true ms=816 holeF=0 px8=0 settlePx=-1 treeH=0 fbF=0 p95=16.9 drawn=[266, 0, 0]
+STEP1 DONE hole_frames=0 settle_px=0 open_px=0 unsettled=0 cover_ms=5729 pops=0 fallback_frames=0
+ERROR: 210 RID allocations of type 'N10RendererRD15MaterialStorage8MaterialE' were leaked at exit.
+ERROR: 1 RID allocations of type 'N10RendererRD15MaterialStorage6ShaderE' were leaked at exit.
+ERROR: 210 RID allocations of type 'N10RendererRD14TextureStorage7TextureE' were leaked at exit.

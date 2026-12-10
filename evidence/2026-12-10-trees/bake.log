@@ -1,0 +1,50 @@
+placements: duplicate = 3689
+placements: excluded = 1175632
+placements: records = 1552583
+placements: small_or_scoped = 169190
+placements: structure = 53418
+placements: terrain = 45013
+placements: unnamed = 581
+placements: sky shells excluded = 182 records, 13 names: dn_20_int_hse_14_exterior x1 (lowest z 94), dn_31_jason_exterior x1 (lowest z 250), fh_shl_07_cave_lightbox x1 (lowest z 123), int_ufo_exterior_shell x1 (lowest z 150), prop_am_alarm_exterior_01a x18 (lowest z 41), prop_am_alarm_exterior_02a x17 (lowest z 43), prop_am_alarm_exterior_03a x4 (lowest z 41), prop_am_alarm_exterior_04a x37 (lowest z 40), prop_am_alarm_exterior_05a x71 (lowest z 40), prop_am_alarm_exterior_06a x22 (lowest z 40), prop_am_bk04_lightbox_01a x1 (lowest z 163), prop_am_bk04_lightbox_01b x4 (lowest z 163), prop_am_bk04_lightbox_01c x4 (lowest z 163)
+placements: reconciliation source=1552583 sum=1552583 payload=696563 scenery_diverted=102433
+map3d: 1656293 distinct scenery placements in 1785 tiles
+map3d roads: 145328 strips from source links, 41675 marked and 64283 parking/access
+island: inputs loaded in 16.8s
+island: 266 roots (2 with detail), 693783 owned payload placements, 2224 absent resources
+island: 8/266 roots, 32s
+island: 16/266 roots, 34s
+island: 24/266 roots, 40s
+island: 32/266 roots, 48s
+island: 40/266 roots, 53s
+island: 48/266 roots, 60s
+island: 56/266 roots, 68s
+island: 64/266 roots, 73s
+island: 72/266 roots, 79s
+island: 80/266 roots, 87s
+island: 88/266 roots, 92s
+island: 96/266 roots, 98s
+island: 104/266 roots, 102s
+island: 112/266 roots, 108s
+island: 120/266 roots, 111s
+island: 128/266 roots, 115s
+island: 136/266 roots, 120s
+island: 144/266 roots, 124s
+island: 152/266 roots, 128s
+island: 160/266 roots, 133s
+island: 168/266 roots, 138s
+island: 176/266 roots, 146s
+island: 184/266 roots, 156s
+island: 192/266 roots, 163s
+island: 200/266 roots, 168s
+island: 208/266 roots, 173s
+island: 216/266 roots, 180s
+island: 224/266 roots, 184s
+island: 232/266 roots, 191s
+island: 240/266 roots, 197s
+island: 248/266 roots, 208s
+island: 256/266 roots, 210s
+island: 264/266 roots, 215s
+island: 266/266 roots, 216s
+ISLAND NODES: L0 266 (1459406 tris, max 108873), L1 8 (496696 tris), L2 32 (8728256 tris, 8730 scenery)
+ISLAND GATES: recon 1552583/1552583 owned 693783 = roots 693783 (+1953 tv/pylon, 827 off-grid), structures 30444, absent 2224, over_budget 0, roots_tris 1459406/3000000
+ISLAND BAKE: 306 nodes, 163360543 bytes in C:\Users\themi\AIScratch\turf-editor\trees\seashell\map3d\island, 215.7s

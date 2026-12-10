@@ -8,4 +8,8 @@ SHOT downtown_z6_low settled=true
 SHOT downtown_z6_s settled=true
 SHOT downtown_z6_w settled=true
 SHOT downtown_z2 settled=true
+SHOT shell_downtown_z4 settled=true
+SHOT shell_marina_z4 settled=true
+SHOT glass_tower_z6 settled=true
+SHOT glass_tower_z6_w settled=true
 SHAPE DONE
