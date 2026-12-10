@@ -52,11 +52,17 @@ pub fn build(args: &[PathBuf]) -> Result<()> {
     {
         return super::audit3d::audit(rest);
     }
+    if let Some((flag, rest)) = args.split_first()
+        && flag.as_os_str() == "--payload"
+    {
+        return payload_regions(rest);
+    }
     if let Some((flag, world_args)) = args.split_first()
         && flag.as_os_str() == "--island"
     {
         return match world_args {
             [] => super::world3d::render_island(&[]),
+            [flag, rest @ ..] if flag.as_os_str() == "--payload" => payload_regions(rest),
             [flag] if flag.as_os_str() == "--repack" => super::world3d::repack_island(),
             [flag, region, out, rest @ ..] if flag.as_os_str() == "--placement-check" && rest.len() <= 1 => {
                 let ppm = match rest.first() {
@@ -154,6 +160,16 @@ pub fn build(args: &[PathBuf]) -> Result<()> {
     println!("MAP-3D: {} tiles, {} cached terrain placements, {} cached structures, {bytes} bytes, {:.2}s",
         tiles.len(), ground.len(), buildings.len(), start.elapsed().as_secs_f64());
     Ok(())
+}
+
+/// `--payload [--region west,south,east,north]...`: manifest v3 bake.
+/// TURF_MAP3D_OUT is honoured inside render_payload like render_island.
+fn payload_regions(args: &[PathBuf]) -> Result<()> {
+    if args.len() % 2 != 0 || !args.chunks_exact(2).all(|r| r[0].as_os_str() == "--region") {
+        return Err(invalid("Usage: --map-3d --payload [--region west,south,east,north]").into());
+    }
+    let bounds = args.chunks_exact(2).map(|r| parse_region(&r[1])).collect::<Result<Vec<_>>>()?;
+    super::world3d::render_payload(&bounds)
 }
 
 pub(super) fn cache_path(cache_dir: &Path, p: &Placement) -> PathBuf {

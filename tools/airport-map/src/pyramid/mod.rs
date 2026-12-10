@@ -10,6 +10,7 @@ pub mod grid;
 pub mod placements;
 pub mod preview3d;
 pub mod render;
+mod payload;
 mod placecheck;
 mod scenery3d;
 mod proxy3d;

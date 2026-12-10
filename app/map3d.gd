@@ -74,7 +74,15 @@ var _cover_size := Vector2.ZERO
 
 func _ready() -> void:
 	var manifest = JSON.parse_string(FileAccess.get_file_as_string((data_root() + "/island" if island else data_root()).path_join("manifest.json")))
-	if not manifest is Dictionary or int(manifest.get("version", -1)) != (2 if island else 1):
+	if not manifest is Dictionary:
+		push_error("Build the selected map3d assets first.")
+		return
+	if island and int(manifest.get("format_version", -1)) != 3:
+		# No dual streaming path: the v3 stream refuses old island data
+		# outright instead of half-loading it. Rebake to format_version 3.
+		push_error("Island map data is manifest format_version %s; this build needs format_version 3 (rebake the island)." % str(manifest.get("format_version", "missing")))
+		return
+	if not island and int(manifest.get("version", -1)) != 1:
 		push_error("Build the selected map3d assets first.")
 		return
 	var bounds: Array = manifest.bounds
@@ -94,8 +102,6 @@ func _ready() -> void:
 		add_child(_stream)
 		_building_style = ShaderMaterial.new()
 		_building_style.shader = BuildingShader
-		_building_style.set_shader_parameter("legacy_clay", int(manifest.get("world_version", 0)) < 19)
-		_building_style.set_shader_parameter("godot_layout", String(manifest.get("mesh_layout", "")) == "godot-pn8c")
 		var data_dir := data_root().path_join("island")
 		if not _stream.setup(data_dir, manifest, _origin, _building_style):
 			push_error("Could not load the 3D island overview.")

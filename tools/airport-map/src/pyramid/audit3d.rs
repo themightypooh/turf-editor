@@ -812,7 +812,7 @@ mod tests {
         Placement {
             pid: 1, kind: Kind::Structure, resource: String::new(), member: "test_block".into(),
             cache_id: String::new(), guid: String::new(), map_resource: String::new(), placement_index: 0,
-            position, rotation, scale_xy, scale_z, reach: 20.0,
+            position, rotation, scale_xy, scale_z, reach: 20.0, category: super::super::placements::Category::Structure, lod_mask: 0b111, flags: 0,
         }
     }
 

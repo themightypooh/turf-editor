@@ -29,7 +29,7 @@ func _ready() -> void:
 	viewport.add_child(_map)
 	if not _map.ready_to_view:
 		var label := Label.new()
-		label.text = "The 3D island assets are not built yet."
+		label.text = "The 3D island assets are not built yet (manifest format_version 3 required)."
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.add_theme_font_size_override("font_size", 20)
 		label.set_anchors_preset(Control.PRESET_CENTER)

@@ -21,8 +21,7 @@ pub fn fallback() -> Result<Fallback> {
 }
 
 pub fn roof_detail(p: &Placement) -> bool {
-    p.kind == Kind::Structure && (p.member.split('_')
-        .any(|part| matches!(part, "dtl" | "dtls" | "detail" | "details")) || animated_detail(p))
+    p.kind == Kind::Structure && placements::is_roof_detail(&p.member)
 }
 
 fn animated_detail(p: &Placement) -> bool {
@@ -366,9 +365,9 @@ pub fn render_island(regions: &[[f64; 4]]) -> Result<()> {
                 let mesh_file = format!("{name}.mesh");
                 let scenery_file = format!("{name}.scenery");
                 let instances = scenery.get(&xy).map(Vec::as_slice).unwrap_or_default();
-                let written = scenery3d::write(&out.join(&scenery_file), instances, b, &heights, &lanes)?;
+                let written = scenery3d::write(&out.join(&scenery_file), instances, b, &heights, &lanes).map_err(|e| e.to_string())?;
                 let scenery_count = written.count;
-                write_packed(&out.join(&height_file), &heights)?;
+                write_packed(&out.join(&height_file), &heights).map_err(|e| e.to_string())?;
                 if !mesh.is_empty() {
                     write_packed(&out.join(&mesh_file), &godot_layout(&mesh))?;
                 }
@@ -573,4 +572,519 @@ fn refine_overview(out: &Path, fallback: &Fallback, mut rgb: Vec<u8>, rows: &[&s
     println!("map3d overview: {} cells repainted from {} ground tiles",
         painted.iter().map(|p| p.1).sum::<usize>(), painted.len());
     Ok(())
+}
+
+// ---- Manifest v3 payload bake (hybrid redo) ----
+// One .t3 payload per detail tile / 512 m parent / 1024 m parent, ground
+// and scenery as today, no blocks/decks/clay files. The legacy
+// render_island above stays untouched for rollback.
+
+use super::payload::{self, LodSpec};
+use super::placements::{Category, LOD_DETAIL, LOD_PARENT0, LOD_PARENT1};
+
+const DETAIL_TRI_BUDGET: usize = 1_200_000;
+
+fn parent_bounds(px: u32, py: u32, size: f64) -> [f64; 4] {
+    let west = grid::WEST + f64::from(px) * size;
+    let north = grid::NORTH - f64::from(py) * size;
+    [west, north - size, west + size, north]
+}
+
+/// Position ownership, same convention as `owner`: west/north inclusive.
+fn owned_by(p: &Placement, b: [f64; 4]) -> bool {
+    p.position[0] >= b[0] && p.position[0] < b[2] && p.position[1] > b[1] && p.position[1] <= b[3]
+}
+
+fn previous_rows(out: &Path, key: &str) -> BTreeMap<(u32, u32), serde_json::Value> {
+    let Ok(bytes) = fs::read(out.join("manifest.json")) else { return BTreeMap::new() };
+    let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return BTreeMap::new() };
+    if manifest["format_version"] != 3 {
+        return BTreeMap::new();
+    }
+    manifest[key].as_array().map(|rows| {
+        rows.iter().filter_map(|row| {
+            let xy = row["xy"].as_array()?;
+            Some(((xy[0].as_u64()? as u32, xy[1].as_u64()? as u32), row.clone()))
+        }).collect()
+    }).unwrap_or_default()
+}
+
+fn reusable(row: &serde_json::Value, hash: &str, out: &Path, files: &[&str]) -> bool {
+    row["content_hash"].as_str() == Some(hash)
+        && files.iter().all(|f| row[*f].as_str().is_some_and(|name| name.is_empty() || out.join(name).is_file()))
+}
+
+/// Detail reuse under the adaptive weld ladder: the previous row is
+/// reusable iff its hash matches the current placements hashed at some
+/// rung, its recorded geometric error is that rung's weld, and it was
+/// inside budget. (Identical placements would adapt to the same rung,
+/// so matching any rung is exact; changed placements match none.)
+fn detail_reusable(row: &serde_json::Value, all: &[&Placement], out: &Path) -> bool {
+    if row["triangles"].as_u64().unwrap_or(u64::MAX) as usize > DETAIL_TRI_BUDGET {
+        return false;
+    }
+    payload::DETAIL_LADDER.iter().any(|&spec| {
+        row["geometric_error_m"].as_f64().is_some_and(|e| (e - spec.weld).abs() < 1e-9)
+            && reusable(row, &payload::content_hash(spec, all), out,
+                &["payload", "ground", "height", "scenery"])
+    })
+}
+
+struct ParentJob<'a> {
+    xy: (u32, u32),
+    bounds: [f64; 4],
+    children: Vec<(u32, u32)>,
+    owned: Vec<&'a Placement>,
+}
+
+fn bake_parents(
+    jobs: &[ParentJob], spec: LodSpec, lod_bit: u8, prefix: &str, out: &Path,
+    cache_dir: &Path, roads: &Roads, previous: &BTreeMap<(u32, u32), serde_json::Value>,
+) -> Result<(Vec<serde_json::Value>, usize, usize)> {
+    let results: Vec<_> = jobs.par_iter().map(|job| -> std::result::Result<(serde_json::Value, bool), String> {
+        let owned: Vec<&Placement> = job.owned.iter().copied().filter(|p| p.lod_mask & lod_bit != 0).collect();
+        let hash = payload::content_hash(spec, &owned);
+        if let Some(row) = previous.get(&job.xy) {
+            if reusable(row, &hash, out, &["payload"]) {
+                return Ok((row.clone(), true));
+            }
+        }
+        let reach = scenery3d::CROWN_REACH;
+        let b = job.bounds;
+        let lanes = roads.lanes([b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach]);
+        let baked = payload::bake(owned.into_iter(), cache_dir, spec, b, b, &lanes, transport_deck)
+            .map_err(|e| e.to_string())?;
+        let file = format!("{prefix}_{}_{}.t3", job.xy.0, job.xy.1);
+        write_packed(&out.join(&file), &baked.raw).map_err(|e| e.to_string())?;
+        let bytes = fs::metadata(out.join(&file)).map_err(|e| e.to_string())?.len();
+        Ok((serde_json::json!({
+            "xy": [job.xy.0, job.xy.1], "bounds": b, "payload": file,
+            "triangles": baked.triangles, "submeshes": baked.submeshes,
+            "geometric_error_m": spec.geometric_error_m, "content_hash": hash,
+            "children": job.children.iter().map(|&(x, y)| [x, y]).collect::<Vec<_>>(),
+            "guid_count": job.owned.iter().filter(|p| p.lod_mask & lod_bit != 0).count(),
+            "payload_bytes": bytes, "decal_triangles": baked.decal_triangles,
+            "skipped_without_surfaces": baked.skipped_without_surfaces,
+            "top_contributors": baked.top_contributors,
+        }), false))
+    }).collect::<std::result::Result<Vec<_>, String>>().map_err(invalid)?;
+    let reused = results.iter().filter(|(_, r)| *r).count();
+    let decal: usize = results.iter().filter_map(|(row, _)| row["decal_triangles"].as_u64()).sum::<u64>() as usize;
+    Ok((results.into_iter().map(|(row, _)| row).collect(), reused, decal))
+}
+
+pub fn render_payload(regions: &[[f64; 4]]) -> Result<()> {
+    let start = Instant::now();
+    let table = placements::build_island(Path::new("library/area-cache"))?;
+    let mut recon = table.reconciliation.clone();
+    recon.check()?;
+    let scenery = scenery3d::load(&table.scenery)?;
+    let fallback = fallback()?;
+    let roads = Roads::load()?;
+    let water = Quads::load(Path::new("source/map-inputs/leonida-map/world-data/water_quads/water_quads.json"))?;
+    let custom = std::env::var_os("TURF_MAP3D_OUT").map(PathBuf::from);
+    let out_dir = custom.unwrap_or_else(|| PathBuf::from("map3d/island"));
+    let out = out_dir.as_path();
+    fs::create_dir_all(out)?;
+    fs::write(out.join(".gdignore"), [])?;
+    let cache_dir = Path::new("build/map/cache");
+
+    let mut tiles: BTreeMap<(u32, u32), Vec<&Placement>> =
+        detailed_tiles(&fallback, &table).into_iter().map(|xy| (xy, Vec::new())).collect();
+    tiles.retain(|&(x, y), _| {
+        let [w, s, e, n] = grid::bounds(ZMAX, x, y);
+        !television_set((w + e) * 0.5, (s + n) * 0.5)
+    });
+    if !regions.is_empty() {
+        let selected: HashSet<_> = regions.iter().flat_map(|&b| grid::tiles_touching(b)).collect();
+        tiles.retain(|xy, _| selected.contains(xy));
+    }
+    if tiles.is_empty() {
+        return Err(invalid("No detailed island tiles intersect the region").into());
+    }
+
+    // Ground (legacy terrain) per tile, as render_island.
+    let mut available: HashMap<&str, bool> = HashMap::new();
+    let mut absent: BTreeSet<&str> = BTreeSet::new();
+    fn cache_present<'a>(p: &'a Placement, cache_dir: &Path,
+        available: &mut HashMap<&'a str, bool>, absent: &mut BTreeSet<&'a str>) -> bool {
+        let present = *available.entry(p.resource.as_str())
+            .or_insert_with(|| super::preview3d::cache_path(cache_dir, p).is_file());
+        if !present {
+            absent.insert(p.resource.as_str());
+        }
+        present
+    }
+    for p in table.placements.iter().filter(|p| p.kind == Kind::Terrain) {
+        if television_set(p.position[0], p.position[1]) {
+            continue;
+        }
+        let reaching: Vec<_> = visible_tiles(p).filter(|xy| tiles.contains_key(xy)).collect();
+        if reaching.is_empty() {
+            continue;
+        }
+        if !cache_present(p, cache_dir, &mut available, &mut absent) {
+            continue;
+        }
+        for xy in reaching {
+            tiles.get_mut(&xy).unwrap().push(p);
+        }
+    }
+
+    // Payload placements owned by detail tile (position ownership).
+    let mut owned_detail: BTreeMap<(u32, u32), Vec<&Placement>> =
+        tiles.keys().map(|&xy| (xy, Vec::new())).collect();
+    let (mut tv_excluded, mut unselected) = (0usize, 0usize);
+    for p in &table.payload {
+        if television_set(p.position[0], p.position[1]) || p.member.starts_with("prefab_am_pylon_") {
+            tv_excluded += 1;
+            continue;
+        }
+        match owner(p).and_then(|xy| owned_detail.get_mut(&xy)) {
+            Some(list) => {
+                cache_present(p, cache_dir, &mut available, &mut absent);
+                list.push(p);
+            }
+            None => unselected += 1,
+        }
+    }
+    let owned_total: usize = owned_detail.values().map(Vec::len).sum();
+
+    // Parents covering the selected detail tiles.
+    let mut p1_children: BTreeMap<(u32, u32), Vec<(u32, u32)>> = BTreeMap::new();
+    for &(x, y) in tiles.keys() {
+        p1_children.entry((x / 2, y / 2)).or_default().push((x, y));
+    }
+    let mut p0_children: BTreeMap<(u32, u32), Vec<(u32, u32)>> = BTreeMap::new();
+    for &(x, y) in p1_children.keys() {
+        p0_children.entry((x / 2, y / 2)).or_default().push((x, y));
+    }
+    let parent_jobs = |children: &BTreeMap<(u32, u32), Vec<(u32, u32)>>, size: f64| -> Vec<ParentJob> {
+        children.iter().map(|(&xy, kids)| {
+            let bounds = parent_bounds(xy.0, xy.1, size);
+            let owned = table.payload.iter()
+                .filter(|p| !television_set(p.position[0], p.position[1])
+                    && !p.member.starts_with("prefab_am_pylon_") && owned_by(p, bounds))
+                .collect();
+            ParentJob { xy, bounds, children: kids.clone(), owned }
+        }).collect()
+    };
+    let p1_jobs = parent_jobs(&p1_children, 512.0);
+    let p0_jobs = parent_jobs(&p0_children, 1024.0);
+    for job in p1_jobs.iter().chain(&p0_jobs) {
+        for p in &job.owned {
+            cache_present(p, cache_dir, &mut available, &mut absent);
+        }
+    }
+
+    let (overview, overview_rgb) = write_overview(out, &fallback, &roads, &water)?;
+    let prev_tiles = previous_rows(out, "tiles");
+    let prev_p1 = previous_rows(out, "parents1");
+    let prev_p0 = previous_rows(out, "parents0");
+
+    // Detail tiles, grouped 2x2 for the ground raster like render_island.
+    let mut groups: BTreeMap<(u32, u32), Vec<(u32, u32)>> = BTreeMap::new();
+    for &xy in tiles.keys() {
+        groups.entry((xy.0 / 2, xy.1 / 2)).or_default().push(xy);
+    }
+    let groups: Vec<Vec<(u32, u32)>> = groups.into_values().collect();
+    let mut detail_rows: BTreeMap<(u32, u32), serde_json::Value> = BTreeMap::new();
+    let mut detail_reused = 0usize;
+    for batch in groups.chunks(8) {
+        let results: Vec<_> = batch.par_iter().map(|group| -> std::result::Result<Vec<((u32, u32), serde_json::Value, bool)>, String> {
+            let looks = LookStore::default();
+            let mut ground: Vec<&Placement> = group.iter().flat_map(|xy| tiles[xy].iter().copied()).collect();
+            ground.sort_unstable_by_key(|p| p.pid);
+            ground.dedup_by_key(|p| p.pid);
+            // Hash input per tile: owned payload placements + ground
+            // placements. The chosen weld rung joins the hash at bake
+            // time; reuse matches the previous row against every rung.
+            let all_owned: Vec<Vec<&Placement>> = group.iter().map(|xy| {
+                let mut all: Vec<&Placement> = owned_detail[xy].clone();
+                all.extend(tiles[xy].iter().copied());
+                all
+            }).collect();
+            let needs_bake: Vec<bool> = group.iter().zip(&all_owned).map(|(xy, all)| {
+                !prev_tiles.get(xy).is_some_and(|row| detail_reusable(row, all, out))
+            }).collect();
+            let (bins, materials) = if needs_bake.iter().any(|&b| b) {
+                let (bins, materials, _) = render::prepare_block(group, &ground, cache_dir, &looks, &mut HashMap::new());
+                (bins.into_iter().map(Some).collect::<Vec<_>>(), materials)
+            } else {
+                (group.iter().map(|_| None).collect(), Default::default())
+            };
+            group.iter().zip(bins).zip(&all_owned).zip(&needs_bake)
+                .map(|(((&xy, bin), all), &bake)| -> std::result::Result<((u32, u32), serde_json::Value, bool), String> {
+                    if !bake {
+                        return Ok((xy, prev_tiles[&xy].clone(), true));
+                    }
+                    let (x, y) = xy;
+                    let b = grid::bounds(ZMAX, x, y);
+                    let margin = MARGIN_M;
+                    let quads = water.near([b[0] - margin, b[1] - margin, b[2] + margin, b[3] + margin]);
+                    let mut tris = bin.unwrap_or_default();
+                    tris.retain_mut(render::PTri::prepare_preview_ground);
+                    let raster = render::rasterize(&tris, &materials, b[0], b[3]);
+                    drop(tris);
+                    let (rgb, heights) = ground_tile(&raster, &fallback, &quads, b, Some(&roads), ISLAND_GROUND_SCALE);
+                    let name = format!("{x}_{y}");
+                    let texture = format!("{name}.webp");
+                    write_webp(&out.join(&texture), &rgb,
+                        TILE_PX * ISLAND_GROUND_SCALE + 2 * GROUND_GUTTER * ISLAND_GROUND_SCALE, 90.0).map_err(|e| e.to_string())?;
+                    let reach = scenery3d::CROWN_REACH;
+                    let lanes = roads.lanes([b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach]);
+                    let owned: Vec<&Placement> = owned_detail[&xy].iter().copied()
+                        .filter(|p| p.lod_mask & LOD_DETAIL != 0).collect();
+                    // Adaptive weld: rebake this tile at coarser rungs
+                    // while over budget. Still over at the last rung is
+                    // kept as-is and the budget gate below fails the bake.
+                    let mut spec = payload::DETAIL;
+                    let mut baked = payload::bake(owned.iter().copied(), cache_dir, spec, b, BOUNDS, &lanes, transport_deck).map_err(|e| e.to_string())?;
+                    for &rung in &payload::DETAIL_LADDER[1..] {
+                        if baked.triangles <= DETAIL_TRI_BUDGET {
+                            break;
+                        }
+                        spec = rung;
+                        baked = payload::bake(owned.iter().copied(), cache_dir, spec, b, BOUNDS, &lanes, transport_deck).map_err(|e| e.to_string())?;
+                    }
+                    let hash = payload::content_hash(spec, all);
+                    let payload_file = format!("{name}.t3");
+                    write_packed(&out.join(&payload_file), &baked.raw).map_err(|e| e.to_string())?;
+                    let payload_bytes = fs::metadata(out.join(&payload_file)).map_err(|e| e.to_string())?.len();
+                    let height_file = format!("{name}.height");
+                    let scenery_file = format!("{name}.scenery");
+                    let instances = scenery.get(&xy).map(Vec::as_slice).unwrap_or_default();
+                    let written = scenery3d::write(&out.join(&scenery_file), instances, b, &heights, &lanes).map_err(|e| e.to_string())?;
+                    write_packed(&out.join(&height_file), &heights).map_err(|e| e.to_string())?;
+                    Ok((xy, serde_json::json!({
+                        "xy": [x, y], "bounds": b, "payload": payload_file,
+                        "ground": texture, "height": height_file,
+                        "scenery": if written.count == 0 { "" } else { &scenery_file },
+                        "scenery_count": written.count,
+                        "triangles": baked.triangles, "submeshes": baked.submeshes,
+                        // Actual weld used (adaptive ladder rung).
+                        "geometric_error_m": spec.geometric_error_m,
+                        "weld_m": spec.weld,
+                        "content_hash": hash, "guid_count": owned_detail[&xy].len(),
+                        "payload_bytes": payload_bytes, "decal_triangles": baked.decal_triangles,
+                        "lane_triangles": baked.lane_triangles,
+                        "skipped_without_surfaces": baked.skipped_without_surfaces,
+                        "top_contributors": baked.top_contributors,
+                    }), false))
+                }).collect()
+        }).collect::<std::result::Result<Vec<_>, String>>().map_err(invalid)?;
+        for group in results {
+            for (xy, row, reused) in group {
+                detail_reused += usize::from(reused);
+                detail_rows.insert(xy, row);
+            }
+        }
+        println!("payload: {}/{} detail tiles, {:.1}s elapsed", detail_rows.len(), tiles.len(), start.elapsed().as_secs_f64());
+    }
+
+    let (p1_rows, p1_reused, p1_decal) = bake_parents(&p1_jobs, payload::PARENT1, LOD_PARENT1, "p1", out, cache_dir, &roads, &prev_p1)?;
+    let (p0_rows, p0_reused, p0_decal) = bake_parents(&p0_jobs, payload::PARENT0, LOD_PARENT0, "p0", out, cache_dir, &roads, &prev_p0)?;
+
+    let rows: Vec<serde_json::Value> = tiles.keys().map(|xy| detail_rows[xy].clone()).collect();
+    refine_overview(out, &fallback, overview_rgb, &rows.iter().collect::<Vec<_>>())?;
+    // Decal exclusion counted once, at detail (parents re-exclude the same
+    // triangles at coarser welds).
+    recon.decal_triangles = rows.iter()
+        .filter_map(|r| r["decal_triangles"].as_u64()).sum::<u64>() as usize;
+    let _ = (p1_decal, p0_decal);
+
+    // ---- Validation gates ----
+    let structures: Vec<&Placement> = owned_detail.values().flatten().copied()
+        .filter(|p| p.category == Category::Structure).collect();
+    let (round_trip_max, round_trip_n) = validate_round_trip(&structures, cache_dir);
+    let base_z = validate_base_z(&structures, cache_dir, &fallback, out);
+    let guid_total: usize = rows.iter().filter_map(|r| r["guid_count"].as_u64()).sum::<u64>() as usize;
+    let over_budget: Vec<String> = rows.iter()
+        .filter(|r| r["triangles"].as_u64().unwrap_or(0) as usize > DETAIL_TRI_BUDGET)
+        .map(|r| format!("{}_{}:{}", r["xy"][0], r["xy"][1], r["triangles"])).collect();
+    // Adapted = baked above the base 0.28 m rung (geometric error is the
+    // weld used). Max detail tile by triangles, with its weld.
+    let adapted: Vec<String> = rows.iter()
+        .filter(|r| r["geometric_error_m"].as_f64().unwrap_or(0.0) > payload::DETAIL.weld + 1e-9)
+        .map(|r| format!("{}_{}:weld={}:tris={}", r["xy"][0], r["xy"][1],
+            r["geometric_error_m"], r["triangles"])).collect();
+    let max_tile = rows.iter().max_by_key(|r| r["triangles"].as_u64().unwrap_or(0))
+        .map(|r| format!("{}_{}:weld={}:tris={}", r["xy"][0], r["xy"][1],
+            r["geometric_error_m"], r["triangles"])).unwrap_or_default();
+
+    let sum = |rows: &[serde_json::Value], key: &str| rows.iter().filter_map(|r| r[key].as_u64()).sum::<u64>();
+    let submesh_sum = |rows: &[serde_json::Value], i: usize| rows.iter()
+        .filter_map(|r| r["submeshes"][i].as_u64()).sum::<u64>();
+    let validation = serde_json::json!({
+        "reconciliation_sum": recon.sum(), "reconciliation_source": recon.source,
+        "round_trip_sampled": round_trip_n, "round_trip_max_error_m": round_trip_max,
+        "base_z": base_z,
+        "guid_coverage_total": guid_total, "guid_owned_total": owned_total,
+        "detail_tri_budget": DETAIL_TRI_BUDGET, "over_budget_tiles": over_budget.clone(),
+        "adapted_tiles": adapted.clone(), "max_detail_tile": max_tile.clone(),
+        "absent_resources": absent.len(),
+        "tv_or_pylon_excluded": tv_excluded, "unselected_payload_placements": unselected,
+    });
+    let mut recon_json = serde_json::to_value(&recon)?;
+    recon_json["validation"] = validation;
+    fs::write(out.join("reconciliation.json"), serde_json::to_vec_pretty(&recon_json)?)?;
+
+    println!("PAYLOAD RECON: source={} terrain={} structure={} prefab={} small={} prop={} prop_small_excluded={} veg_scenery={} interior_landmark={} light={} vfx={} fakeint={} proxy={} lod={} veh={} clutter={} unnamed={} duplicate={} no_model={} other={} roof_detail={} scenery_diverted={} interior_no_model={} decal_triangles={}",
+        recon.source, recon.terrain, recon.structure, recon.prefab, recon.small, recon.prop,
+        recon.prop_small_excluded, recon.veg_scenery, recon.interior_landmark, recon.light, recon.vfx,
+        recon.fakeint, recon.proxy, recon.lod, recon.veh, recon.clutter, recon.unnamed,
+        recon.duplicate, recon.no_model, recon.other, recon.roof_detail, recon.scenery_diverted,
+        recon.interior_no_model, recon.decal_triangles);
+    let skipped_detail: usize = rows.iter()
+        .filter_map(|r| r["skipped_without_surfaces"].as_array().map(Vec::len)).sum();
+    println!("PAYLOAD DETAIL: {} tiles ({} reused), {} triangles [opaque {} glass {} road {}], {} payload bytes, {} scenery, {} skipped placements",
+        rows.len(), detail_reused, sum(&rows, "triangles"), submesh_sum(&rows, 0), submesh_sum(&rows, 1),
+        submesh_sum(&rows, 2), sum(&rows, "payload_bytes"), sum(&rows, "scenery_count"), skipped_detail);
+    for row in rows.iter().filter(|r| r["triangles"].as_u64().unwrap_or(0) as usize > DETAIL_TRI_BUDGET) {
+        println!("PAYLOAD OVER-BUDGET {}_{}: {} triangles, top {:?}",
+            row["xy"][0], row["xy"][1], row["triangles"], row["top_contributors"]);
+    }
+    println!("PAYLOAD ADAPTED: {} tiles above base weld, max detail tile {max_tile}, adapted [{}]",
+        adapted.len(), adapted.join(", "));
+    println!("PAYLOAD PARENTS1: {} tiles ({} reused), {} triangles [{} {} {}], {} payload bytes",
+        p1_rows.len(), p1_reused, sum(&p1_rows, "triangles"), submesh_sum(&p1_rows, 0),
+        submesh_sum(&p1_rows, 1), submesh_sum(&p1_rows, 2), sum(&p1_rows, "payload_bytes"));
+    println!("PAYLOAD PARENTS0: {} tiles ({} reused), {} triangles [{} {} {}], {} payload bytes",
+        p0_rows.len(), p0_reused, sum(&p0_rows, "triangles"), submesh_sum(&p0_rows, 0),
+        submesh_sum(&p0_rows, 1), submesh_sum(&p0_rows, 2), sum(&p0_rows, "payload_bytes"));
+    println!("PAYLOAD GATES: recon {}/{} round_trip n={} max_err={:.3e} guid {}/{} absent_resources={} over_budget={}",
+        recon.sum(), recon.source, round_trip_n, round_trip_max, guid_total, owned_total,
+        absent.len(), over_budget.len());
+
+    if round_trip_max >= 1e-6 {
+        return Err(invalid(format!("transform round-trip max error {round_trip_max:e} m >= 1e-6")).into());
+    }
+    if guid_total != owned_total {
+        return Err(invalid(format!("guid coverage {guid_total} != owned payload placements {owned_total}")).into());
+    }
+    if !over_budget.is_empty() {
+        return Err(invalid(format!("detail tri budget {DETAIL_TRI_BUDGET} exceeded: {}", over_budget.join(", "))).into());
+    }
+
+    let manifest = serde_json::json!({
+        "format_version": 3, "baker_version": payload::BAKER_VERSION,
+        "bounds": BOUNDS, "tile_metres": grid::tile_metres(ZMAX),
+        "cols": grid::cols(ZMAX), "rows": grid::rows(ZMAX),
+        "heading_deg": grid::HEADING_DEG, "pitch_scale": grid::PITCH_SCALE,
+        "sun": render::SUN, "ocean_rgb": style::WATER_DEEP,
+        "height_side": 129, "height_step": 2,
+        "ground_gutter": GROUND_GUTTER * ISLAND_GROUND_SCALE,
+        "overview": overview, "tiles": rows, "parents1": p1_rows, "parents0": p0_rows,
+        "reconciliation": "reconciliation.json",
+        "game_build": {"levels_size": table.archive_size, "levels_mtime": table.archive_mtime},
+    });
+    let temp = out.join("manifest.tmp");
+    fs::write(&temp, serde_json::to_vec(&manifest)?)?;
+    fs::rename(temp, out.join("manifest.json"))?;
+    let bytes = fs::read_dir(out)?.try_fold(0, |sum, file| Ok::<_, std::io::Error>(sum + file?.metadata()?.len()))?;
+    println!("PAYLOAD BAKE: {} detail + {} p1 + {} p0, {bytes} bytes in {}, {:.2}s",
+        tiles.len(), p1_children.len(), p0_children.len(), out.display(), start.elapsed().as_secs_f64());
+    Ok(())
+}
+
+fn sample_stride<'a>(items: &[&'a Placement], want: usize) -> Vec<&'a Placement> {
+    if items.len() <= want {
+        return items.to_vec();
+    }
+    let step = items.len() as f64 / want as f64;
+    (0..want).map(|i| items[(i as f64 * step) as usize]).collect()
+}
+
+fn member_of<'a>(mesh: &'a super::cache::Resource, p: &Placement) -> Option<&'a super::cache::Member> {
+    super::preview3d::placed_member(mesh, p)
+}
+
+/// Gate 2: place() then inverse-place the member centroid for up to 200
+/// rotated kept structures; returns (max error m, sampled).
+fn validate_round_trip(structures: &[&Placement], cache_dir: &Path) -> (f64, usize) {
+    let rotated: Vec<&Placement> = structures.iter().copied().filter(|p| {
+        let [x, y, z, w] = p.rotation;
+        let yaw = (2.0 * (w * z + x * y)).atan2(1.0 - 2.0 * (y * y + z * z));
+        yaw.abs() > 5.0_f64.to_radians()
+    }).collect();
+    let mut max_err = 0.0f64;
+    let mut n = 0usize;
+    for p in sample_stride(&rotated, 200) {
+        let Ok(mesh) = super::cache::read(&super::preview3d::cache_path(cache_dir, p)) else { continue };
+        let Some(member) = member_of(&mesh, p) else { continue };
+        if member.verts.is_empty() {
+            continue;
+        }
+        let centroid = member.verts.iter().fold([0.0f64; 3], |mut acc, v| {
+            for i in 0..3 { acc[i] += f64::from(v.p[i]); }
+            acc
+        }).map(|v| v / member.verts.len() as f64);
+        let back = p.unplace(p.place_f64(centroid));
+        let err = (0..3).map(|i| (back[i] - centroid[i]).powi(2)).sum::<f64>().sqrt();
+        max_err = max_err.max(err);
+        n += 1;
+    }
+    (max_err, n)
+}
+
+/// Gate 3: base-z of up to 200 structures vs fallback terrain; floating and
+/// buried counts plus the top-20 named exceptions.
+fn validate_base_z(structures: &[&Placement], cache_dir: &Path, fallback: &Fallback, out: &Path) -> serde_json::Value {
+    // Terrain reference: the baked detail heightfield (129x129, 2 m step)
+    // where the structure's tile was baked, else the fallback lattice
+    // (which has holes exactly where detailed terrain exists).
+    let mut heightfields: HashMap<(u32, u32), Vec<f32>> = HashMap::new();
+    let terrain_at = |p: &Placement, heightfields: &mut HashMap<(u32, u32), Vec<f32>>| -> Option<f32> {
+        if let Some(xy) = owner(p) {
+            let heights = heightfields.entry(xy).or_insert_with(|| {
+                let packed = fs::read(out.join(format!("{}_{}.height", xy.0, xy.1))).unwrap_or_default();
+                let raw = zstd::stream::decode_all(packed.get(4..).unwrap_or_default()).unwrap_or_default();
+                raw.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect()
+            });
+            if heights.len() == 129 * 129 {
+                let b = grid::bounds(ZMAX, xy.0, xy.1);
+                let gx = (((p.position[0] - b[0]) / 2.0).round() as i64).clamp(0, 128) as usize;
+                let gy = (((b[3] - p.position[1]) / 2.0).round() as i64).clamp(0, 128) as usize;
+                return Some(heights[gy * 129 + gx]);
+            }
+        }
+        fallback.sample(p.position[0], p.position[1]).0
+    };
+    let (mut sampled, mut floating, mut buried, mut no_terrain) = (0usize, 0usize, 0usize, 0usize);
+    let mut exceptions: Vec<serde_json::Value> = Vec::new();
+    let mut diffs: Vec<f64> = Vec::new();
+    for p in sample_stride(structures, 200) {
+        let Ok(mesh) = super::cache::read(&super::preview3d::cache_path(cache_dir, p)) else { continue };
+        let Some(member) = member_of(&mesh, p) else { continue };
+        if member.verts.is_empty() {
+            continue;
+        }
+        let base = member.verts.iter().map(|v| p.place(v.p)[2]).fold(f64::INFINITY, f64::min);
+        sampled += 1;
+        let Some(terrain) = terrain_at(p, &mut heightfields) else {
+            no_terrain += 1;
+            continue;
+        };
+        let diff = base - f64::from(terrain);
+        diffs.push(diff);
+        if diff > 3.0 { floating += 1; }
+        if diff < -3.0 { buried += 1; }
+        if diff.abs() > 3.0 {
+            exceptions.push(serde_json::json!({
+                "member": p.member, "guid": p.guid, "base_z": base,
+                "terrain_z": terrain, "diff_m": diff,
+            }));
+        }
+    }
+    exceptions.sort_by(|a, b| b["diff_m"].as_f64().unwrap_or(0.0).abs()
+        .partial_cmp(&a["diff_m"].as_f64().unwrap_or(0.0).abs()).unwrap_or(std::cmp::Ordering::Equal));
+    exceptions.truncate(20);
+    diffs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let pct = |q: f64| if diffs.is_empty() { f64::NAN } else { diffs[((diffs.len() - 1) as f64 * q) as usize] };
+    serde_json::json!({
+        "sampled": sampled, "floating_over_3m": floating, "buried_under_3m": buried,
+        "no_terrain": no_terrain,
+        "diff_m_p10": pct(0.1), "diff_m_median": pct(0.5), "diff_m_p90": pct(0.9),
+        "exceptions_top20": exceptions,
+    })
 }

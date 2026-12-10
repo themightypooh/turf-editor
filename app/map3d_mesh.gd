@@ -89,42 +89,10 @@ static func _compact_ground_indices(cols: int, rows: int) -> PackedInt32Array:
 	return indices
 
 
-## Triangles [first, first + triangles) of a block mesh; all of them by default.
-static func blocks(raw: PackedByteArray, first := 0, triangles := -1) -> Array:
-	if raw.is_empty() or raw.size() % 48 != 0:
-		return []
-	if triangles < 0:
-		triangles = raw.size() / 48 - first
-	if first < 0 or triangles <= 0 or (first + triangles) * 48 > raw.size():
-		return []
-	var vertices := PackedVector3Array()
-	var normals := PackedVector3Array()
-	var colours := PackedColorArray()
-	var count := triangles * 3
-	var base := first * 48
-	vertices.resize(count)
-	normals.resize(count)
-	colours.resize(count)
-	for i in range(0, count, 3):
-		for j in range(i, i + 3):
-			var at := base + j * 16
-			vertices[j] = Vector3(raw.decode_float(at), raw.decode_float(at + 8), raw.decode_float(at + 4))
-			colours[j] = Color8(raw[at + 12], raw[at + 13], raw[at + 14], raw[at + 15])
-		var normal := (vertices[i + 2] - vertices[i]).cross(vertices[i + 1] - vertices[i]).normalized()
-		normals[i] = normal
-		normals[i + 1] = normal
-		normals[i + 2] = normal
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_COLOR] = colours
-	return arrays
-
-
-## Triangles [first, first + triangles) of a Godot-layout block mesh
-## (`godot-pn8c`: every position as f32 triples, then every flat normal as
-## RGBA8 snorm, then RGBA8 colours) out of `total`. Only slices and native
+## Triangles [first, first + triangles) of a payload body (godot layout:
+## every position as f32 triples east/elevation/south, then every flat
+## normal as RGBA8 snorm, then RGBA8 colours) out of `total`. Only slices
+## and native
 ## conversions: no per-vertex script, so even million-triangle tiles decode
 ## in milliseconds. Normals go to CUSTOM1 and colours to CUSTOM0 for
 ## map3d_blocks.gdshader, which sets NORMAL from CUSTOM1.
@@ -157,3 +125,29 @@ static func instance(arrays: Array, mat: Material) -> MeshInstance3D:
 	node.mesh = mesh
 	node.material_override = mat
 	return node
+
+## Payload (.t3) header: 64 bytes, magic "TMP1", u32 version, u32 submesh
+## count (3: opaque, glass, road), then 3 x (u32 first_triangle, u32
+## triangle_count). Returns [total_triangles, [[first, count], ...]] for a
+## decompressed payload, or [] if the header or size does not check out.
+## The body after the header is the godot layout blocks_godot() slices.
+const PAYLOAD_HEADER_BYTES := 64
+
+
+static func payload_ranges(raw: PackedByteArray) -> Array:
+	if raw.size() < PAYLOAD_HEADER_BYTES or raw.slice(0, 4).get_string_from_ascii() != "TMP1":
+		return []
+	if raw.decode_u32(4) != 1 or raw.decode_u32(8) != 3:
+		return []
+	var ranges := []
+	var total := 0
+	for i in 3:
+		var first := raw.decode_u32(12 + i * 8)
+		var count := raw.decode_u32(16 + i * 8)
+		if first != total:
+			return []
+		ranges.append([first, count])
+		total += count
+	if raw.size() != PAYLOAD_HEADER_BYTES + total * GODOT_TRIANGLE_BYTES:
+		return []
+	return [total, ranges]
