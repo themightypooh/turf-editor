@@ -44,12 +44,24 @@ button instead of being laid out as tiles.
   room in 3D with the Asset Browser ready. Shape and size are changed later, inside the editor.
   (Before, it silently made `building-N` and dropped you into the footprint drawing tool.)
 
-### Home screen look: variant A, side by side (picked 2026-12-10)
+### Home screen look: variant C (picked 2026-12-10)
 
-From the mockups (claude.ai/artifact/9u6x17C1NrQapYaNTrCsgb, board "Home A"): logo and TURF on top,
-New room and Open map as two equal 400 x 280 tiles side by side (big pink icon, 36 px label, one
+From the mockups (claude.ai/artifact/9u6x17C1NrQapYaNTrCsgb, board "Home C"): logo and TURF on top,
+New room and Open map as two equal 360 x 280 tiles side by side (big pink icon, 36 px label, one
 20 px line under it), a smaller Open... button under them, and the game folder as one quiet 18 px
-line at the bottom with a Change link. Open... and New room open centred popups with big text.
+line at the bottom with a Change link. **Open... slides a 560 px list in from the right** (name,
+Room/Area and last edited, newest first, big Open button at the bottom); the big buttons stay in
+view beside it. New room opens a centred "Name your room" popup. Values: `docs/ui-system.md`.
+
+### Asset Browser: stays as built
+
+The bottom drawer (see above) is kept as it is. No redesign.
+
+### Mockups stop here (2026-12-10)
+
+The user stopped the mockup rounds after Home C. The map picker and editor boards stay on the
+canvas as reference only, not decisions (the user leaned toward the compact Map C step card).
+The map decisions below (square pick, no search step, size costs shown) still stand.
 
 ### Map pick: a square, and the loader loads that square
 
