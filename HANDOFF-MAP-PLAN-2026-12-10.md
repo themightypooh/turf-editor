@@ -1,0 +1,40 @@
+# HANDOFF: map3d island, Po's decisions + plan (2026-12-10)
+Written by Claude (cloud planner) after grilling Po. Read with HANDOFF.md, HANDOFF-MAP-STEP2.md and MAP-DEFECTS.md. Po's decisions below override earlier docs where they differ.
+
+## Po's decisions (binding)
+1. Buildings: ALL GREY CLAY. No vertex colour, no tints, no sampled texture colour. Depth comes from lighting + shadows only. (Fixes P3/P4 blotchy walls/roofs.)
+2. Building detail: keep EVERYTHING (AC units, railings, antennas, ladders). Do not drop thin parts to clean up.
+3. Ground: stays coloured (grass/dirt/sidewalk/road), but MUCH higher resolution. Blurry ground (P1) is the top look complaint after the outskirts.
+4. Props: add a good selection of props big enough to read, to fill blank space (canopies, pumps, columns, planters, benches, bus shelters, etc.). Not tiny clutter.
+6. Glass is an accent exception to all-grey (also fixes MAP-DEFECTS #7, glass members missing). Po wants to SEE options: render the same downtown glass tower with 3 variants side by side (darker glossy grey; pale blue see-through tint; near-black) and let Po pick. Same approach for any other accent Po approves.
+5. Full island bake: hard cap 3 hours wall-clock on Po's PC. Overnight not needed.
+
+## Biggest finding: outskirts
+Po: "besides the city, damn near none of it got made correctly" (shredded floating triangles, open lattices, stays shredded at full zoom).
+Hypothesis (unconfirmed): the step-1 region bake covers only `-1243,-1061,293,475` and `-2900,-900,-2200,-100`. Everything else streams from the OLD bake (`map3d\island`, world_version 18), which predates the fixes. So the outskirts are not a new bug, they just were never rebuilt.
+FIRST CHECK (read-only, ~5 min): take Po's outskirts view, find which quadtree node/tile serves it, and report its manifest/world_version and source folder. If it's v18 old data -> hypothesis confirmed, outskirts get fixed by the step-5 full bake. If it's v20 region data -> STOP and report; then it's a real extraction/bake bug and needs its own investigation (dump member vert/tri counts and degenerate % for one shredded building's .tmc).
+
+## Plan (order)
+Step 2 (resume, spec in HANDOFF-MAP-STEP2.md, unchanged except):
+- Before rerunning, confirm `cmd_ingest` skips ids that already have a TMC3 cache file (build.rs:317 `ingest`). If it doesn't, filter absent_ids.txt to the still-missing ids first, so the run resumes after batch 34 instead of redoing 4,440.
+- Prop filter: keep the threshold change (>=1.5 m footprint side OR >=2.5 m tall). Po's decision 4 widens P2 scope: report a candidate list of readable prop families present in the region (name, count, size) for Po to pick from. Don't invent props.
+Step 3 (look):
+- Clay buildings: one grey material, drop vertex colour entirely (clay3d.rs colours, blocks shader). Keep all members (decision 2).
+- Ground: raise street-level raster (P1 plan: 8 px/m L3 ground) and fix P6 lower lane under decks. Report VRAM/disk cost per km^2 so step 5 fits.
+- Also from MAP-DEFECTS high list if cheap: #2 freeway deck z-fighting, #3 bridges without road surface.
+Step 4: rip-out list as planned.
+Step 5 (full bake): before running, time the region bake and extrapolate to the whole island. Must be <= 3 h total. If over, report the estimate and the knobs (ground px/m, coarse-level budgets) instead of running. Never start the full bake without Po's explicit go.
+Step 6: deliver as planned. Include before/after of an outskirts spot from Po's screenshot area.
+
+## Rules (unchanged)
+Local commits only, never push. Hard timeouts on every exe/bake/ingest. Kill only processes you started (ask Po about orphan sixng PIDs). Don't touch repo map3d\island. Don't judge the look yourself; Po decides. Questions to Po: multiple choice, one at a time.
+
+## Audit of what already exists (map3d look, as of e5ee7cb)
+- Buildings: one ShaderMaterial (map3d_blocks.gdshader) on ALL three payload submeshes [opaque, glass, road] (map3d.gd ~line 104). Colour = baked per-vertex palette (CUSTOM0). Orientation sky-fill so shaded walls read. => grey clay = replace `paint.rgb` with one grey (or bake grey); keep the fill/side shading.
+- Glass: already a separate submesh in every .t3 payload, but drawn with the same building material. => the glass variants are a material swap on submesh 1, no rebake needed for the look test. Missing glass members (#7) is separate (extraction).
+- Night: procedural lit windows on walls > 8 m (#21) + real game light/sign positions with a 132-light pool and neon (map3d_night.gd) + lamp shader on streetlight props. Time slider exists.
+- Vegetation: real plant models from the user's game as clay (flat wood + species green), 3 LODs, road-trimmed (map3d_foliage.gd).
+- Water: sea/shallows/ripples/night sheen live in the ground shader off the ground palette; water.rs has authoritative water quads. Pools/fountains missing (#18).
+- Roads: procedural markings (centre/lane/curb lines, US dash pattern) from the lane graph, only at <= 1 m/px ground step (roads3d.rs).
+- Props: 15 procedural stand-ins in map3d_scenery.gd: bench, streetlight, pylon, sign, stop sign, bollard, parasol, cabinet, container, lifeguard tower, planter, traffic signal (+ palm/broadleaf/conifer). Real game props pass the bake only if prop_ reach >= 1.5 m (placements.rs ~line 139).
+Genuinely missing accents: distinct glass, pools/fountains. Everything else in the accent list already exists and should just be tuned to sit right against grey clay.
