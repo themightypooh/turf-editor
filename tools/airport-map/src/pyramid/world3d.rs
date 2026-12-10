@@ -36,6 +36,12 @@ pub(super) fn transport_deck(p: &Placement) -> bool {
         && !roof_detail(p)
 }
 
+/// Members that may hold a pool, fountain or pond water plane.
+fn water_member(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    ["pool", "water", "fountain", "pond"].iter().any(|k| name.contains(k))
+}
+
 /// Thin overhead and surface clutter (power cables, wiring, ropes, cloth,
 /// netting, water scum, decals, sprinklers). From above it reads as white
 /// scribbles over streets and water rather than as a structure, so the 3D
@@ -97,9 +103,19 @@ pub fn ingest_island(args: &[PathBuf]) -> Result<()> {
     let textures = TexCache::open(&build.join("texavg.json"))?;
     let mut report = Vec::new();
     println!("island 3D: {} detailed tiles, {} resources before cache reuse", tiles.len(), needed.len());
+    // Pool and fountain water planes were dropped when these were first
+    // reduced; TURF_REFRESH_WATER=1 re-pulls the resources that hold them.
+    let refresh: BTreeSet<String> = if std::env::var_os("TURF_REFRESH_WATER").is_some() {
+        table.placements.iter()
+            .filter(|p| needed.contains(&p.resource) && water_member(&p.member))
+            .map(|p| p.resource.clone()).collect()
+    } else {
+        BTreeSet::new()
+    };
+    println!("island 3D: {} resources re-pulled for pool and fountain water", refresh.len());
     let (_, failures) = ingest(
         &needed, &build.join("cache"), &build.join("sixng"), &textures,
-        sixng, game, &work, batch, &mut report,
+        sixng, game, &work, batch, &refresh, &mut report,
     )?;
     fs::write(build.join("map3d-ingest.json"), serde_json::to_vec_pretty(&failures)?)?;
     println!("MAP-3D INGEST: {} extraction failures", failures.len());

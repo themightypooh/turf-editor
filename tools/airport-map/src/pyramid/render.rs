@@ -13,7 +13,7 @@
 //! downsampled, then shaded at output resolution. Holes are filled from the
 //! coarse 8 m layer so no pixel is ever transparent.
 
-use super::cache::{self, LAYER_DECAL, LookMap, NO_LOOK};
+use super::cache::{self, LAYER_DECAL, LAYER_WATER, LookMap, NO_LOOK};
 use super::grid::{self, TILE_PX};
 use super::placements::{Kind, Placement};
 use super::water::{Quads, WaterQuad};
@@ -353,6 +353,11 @@ pub fn prepare_block(
             0.0
         };
         for &(t, layer, look) in &member.tris {
+            // Water on a structure (a hotel or rooftop pool) is drawn with
+            // its meshes; only ground-level pools and ponds go in the raster.
+            if layer == LAYER_WATER && structure {
+                continue;
+            }
             // Of the decals only bright ground paint stays (parking bays, taxi
             // lines); stains, tyre marks, grime and anything on a structure go.
             if layer == LAYER_DECAL {
@@ -408,7 +413,7 @@ pub fn prepare_block(
                 light,
                 layer,
                 pid: if structure { p.pid } else { 0 },
-                roof: structure,
+                roof: structure && layer != LAYER_WATER,
             };
             for (bin, b) in bins.iter_mut().zip(&tile_boxes) {
                 if maxx >= b[0] && minx <= b[2] && maxy >= b[1] && miny <= b[3] {
@@ -428,6 +433,8 @@ pub(super) struct Raster {
     /// Linear colour.
     pub(super) col: Vec<[f32; 3]>,
     pid: Vec<u32>,
+    /// Surface height of pool, fountain and pond water (-inf where none).
+    pub(super) water: Vec<f32>,
 }
 
 #[inline]
@@ -443,6 +450,7 @@ pub(super) fn rasterize(tris: &[PTri], looks: &[BlockLook], west: f64, north: f6
         h: vec![0.0; n],
         col: vec![[0.0; 3]; n],
         pid: vec![0; n],
+        water: vec![f32::NEG_INFINITY; n],
     };
     let ox = (west - MARGIN_M) as f32;
     let oy = (north + MARGIN_M) as f32;
@@ -483,6 +491,10 @@ pub(super) fn rasterize(tris: &[PTri], looks: &[BlockLook], west: f64, north: f6
                 }
                 let i = row + xx;
                 let z = w0 * t.z[0] + w1 * t.z[1] + w2 * t.z[2];
+                if t.layer == LAYER_WATER {
+                    r.water[i] = r.water[i].max(z);
+                    continue;
+                }
                 let src: [f32; 3] = std::array::from_fn(|c| w0 * rgb_lin[0][c] + w1 * rgb_lin[1][c] + w2 * rgb_lin[2][c]);
                 if decal {
                     if !r.z[i].is_finite() || (z - r.z[i]).abs() > 0.35 || r.pid[i] != 0 || on_grass(r.col[i]) {

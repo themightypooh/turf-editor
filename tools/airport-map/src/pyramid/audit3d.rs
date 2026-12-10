@@ -5,7 +5,7 @@
 //!
 //!   --map-3d --audit <out-dir> [--region w,s,e,n]... [--dump name-or-id,...]
 
-use super::cache::{self, LAYER_DECAL};
+use super::cache::{self, LAYER_DECAL, LAYER_WATER};
 use super::placements::{self, Kind, Placement};
 use super::preview3d::{self, Point};
 use super::render::Fallback;
@@ -370,7 +370,7 @@ fn audit_one(ctx: &Context, p: &Placement, member: &cache::Member, dump: Option<
     let points: Vec<Point> = member.verts.iter().map(|v| p.place(v.p)).collect();
     let base = points.iter().map(|q| q[2]).fold(f64::INFINITY, f64::min);
     let source: Vec<[Point; 3]> = member.tris.iter()
-        .filter(|(_, layer, _)| *layer != LAYER_DECAL)
+        .filter(|(_, layer, _)| *layer != LAYER_DECAL && *layer != LAYER_WATER)
         .map(|(t, _, _)| t.map(|i| points[i as usize]))
         .collect();
     if source.is_empty() {

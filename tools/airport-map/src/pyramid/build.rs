@@ -146,18 +146,20 @@ pub(super) fn ingest(
     game: &Path,
     work: &Path,
     batch: usize,
+    refresh: &BTreeSet<String>,
     report: &mut Vec<String>,
 ) -> Result<(usize, Vec<(String, String)>)> {
     fs::create_dir_all(cache_dir)?;
     fs::create_dir_all(root)?;
     // Only a current (cache::MAGIC) cache file counts as present; older files are
     // re-pulled so glass models reduced without glass get their skin.
+    // `refresh` lists current files to re-pull anyway (pool and fountain water).
     // The version check opens every cache file, so run it in parallel.
     let needed_vec: Vec<&String> = needed.iter().collect();
     let mut missing_idx: Vec<usize> = needed_vec.par_iter().enumerate()
         .filter(|(_, id)| {
             let off = id.rsplit_once('@').map_or(id.as_str(), |(_, o)| o);
-            super::cache::version(&cache_dir.join(format!("{off}.tmc"))) != Some(*super::cache::MAGIC)
+            refresh.contains(id.as_str()) || super::cache::version(&cache_dir.join(format!("{off}.tmc"))) != Some(*super::cache::MAGIC)
         })
         .map(|(i, _)| i)
         .collect();
@@ -325,7 +327,7 @@ pub fn cmd_ingest(args: &[PathBuf]) -> Result<()> {
     let textures = TexCache::open(&build.join("texavg.json"))?;
     let cache_dir = build.join("cache");
     let mut report = Vec::new();
-    let (reduced, mut failures) = ingest(&needed, &cache_dir, &build.join("sixng"), &textures, sixng, game, work, opt.batch, &mut report)?;
+    let (reduced, mut failures) = ingest(&needed, &cache_dir, &build.join("sixng"), &textures, sixng, game, work, opt.batch, &BTreeSet::new(), &mut report)?;
     // Anything still not a current cache file failed, reported or not.
     let reported: BTreeSet<String> = failures.iter().map(|f| f.0.clone()).collect();
     for id in &needed {
@@ -382,7 +384,7 @@ pub fn cmd_build(args: &[PathBuf]) -> Result<()> {
     let t = Instant::now();
     let mut failures = Vec::new();
     if opt.ingest {
-        let (_, f) = ingest(&needed, &cache_dir, &build.join("sixng"), &textures, sixng, game, work, opt.batch, &mut report)?;
+        let (_, f) = ingest(&needed, &cache_dir, &build.join("sixng"), &textures, sixng, game, work, opt.batch, &BTreeSet::new(), &mut report)?;
         failures = f;
     }
     let t_ingest = t.elapsed().as_secs_f64();

@@ -10,7 +10,7 @@
 //! positions f32 x3/vertex (east, elevation, south; tile-local east/south,
 //! absolute elevation), normals RGBA8 snorm, colours RGBA8. 60 B/triangle.
 
-use super::cache::{self, LAYER_DECAL, LAYER_GLASS};
+use super::cache::{self, LAYER_DECAL, LAYER_GLASS, LAYER_WATER};
 use super::clay3d::{LaneGrid, LaneUse, ROAD, UNDER};
 use super::placements::{Category, Placement};
 use super::preview3d::{append_face, cache_path, godot_layout, placed_member};
@@ -19,7 +19,7 @@ use crate::Result;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-pub(super) const BAKER_VERSION: &str = "payload-3";
+pub(super) const BAKER_VERSION: &str = "payload-4";
 pub(super) const HEADER_BYTES: usize = 64;
 
 
@@ -56,6 +56,8 @@ pub(super) struct Payload {
     pub triangles: usize,
     pub decal_triangles: usize,
     pub lane_triangles: usize,
+    /// Pool, fountain and pond surfaces drawn as water.
+    pub water_triangles: usize,
     pub skipped_without_surfaces: Vec<String>,
     /// Largest per-placement triangle contributors (member, triangles).
     pub top_contributors: Vec<(String, usize)>,
@@ -107,6 +109,7 @@ struct Kept {
     upward: bool,
     road: bool,
     glass: bool,
+    water: bool,
     colours: [[u8; 4]; 3],
 }
 
@@ -186,7 +189,11 @@ fn place(
         }
         let centre: Point = std::array::from_fn(|i| (face[0][i] + face[1][i] + face[2][i]) / 3.0);
         let upward = n[2] / length > 0.7;
-        let class = lanes.classify(centre, upward);
+        let water = layer == LAYER_WATER;
+        if water && !upward {
+            continue; // the top of a pool or fountain, not its underside
+        }
+        let class = if water { LaneUse::Clear } else { lanes.classify(centre, upward) };
         if !deck && class == LaneUse::Cut {
             out.lane_triangles += 1;
             continue;
@@ -195,6 +202,7 @@ fn place(
             face, keys, n, length, upward,
             road: class == LaneUse::Road,
             glass: layer == LAYER_GLASS,
+            water,
             colours: t.map(|i| member.verts[i as usize].rgba),
         });
     }
@@ -203,7 +211,7 @@ fn place(
     // one surface, and a surface mostly on lanes is road up to its edges.
     let mut parents: Vec<usize> = (0..kept.len()).collect();
     let mut owners: HashMap<([i64; 3], [i64; 3]), Vec<usize>> = HashMap::new();
-    for (i, k) in kept.iter().enumerate().filter(|(_, k)| k.upward && !k.glass) {
+    for (i, k) in kept.iter().enumerate().filter(|(_, k)| k.upward && !k.glass && !k.water) {
         for (a, b) in [(k.keys[0], k.keys[1]), (k.keys[1], k.keys[2]), (k.keys[2], k.keys[0])] {
             let adjoining = owners.entry((a.min(b), a.max(b))).or_default();
             for &j in adjoining.iter() {
@@ -218,7 +226,7 @@ fn place(
     }
     let mut road_area: HashMap<usize, (f64, f64)> = HashMap::new();
     for i in 0..kept.len() {
-        if kept[i].upward && !kept[i].glass {
+        if kept[i].upward && !kept[i].glass && !kept[i].water {
             let r = root(&mut parents, i);
             let area = kept[i].length * 0.5;
             let entry = road_area.entry(r).or_default();
@@ -230,13 +238,16 @@ fn place(
     }
     for i in 0..kept.len() {
         let k = &kept[i];
-        let surface = if k.upward && !k.glass {
+        let surface = if k.upward && !k.glass && !k.water {
             road_area.get(&root(&mut parents, i)).copied()
         } else {
             None
         };
         let road = surface.is_some_and(|(road, total)| road >= 0.4 * total);
-        let (submesh, colours) = if k.glass {
+        let (submesh, colours) = if k.water {
+            out.water_triangles += 1;
+            (0, [super::render::style::WATER_SHALLOW; 3])
+        } else if k.glass {
             (1, k.colours.map(glass_colour))
         } else if road {
             (2, [ROAD; 3])
@@ -374,6 +385,28 @@ mod tests {
         assert!(raw[36..HEADER_BYTES].iter().all(|&b| b == 0));
         // 3 triangles x 60 B/vertex-run layout after the header.
         assert_eq!(raw.len(), HEADER_BYTES + 3 * 60);
+    }
+
+    #[test]
+    fn pool_water_is_drawn_as_water_from_above_only() {
+        let vert = |x: f32, y: f32| cache::Vert { p: [x, y, 1.0], rgba: [0, 0, 0, 255], uv: [0.0; 2] };
+        let member = cache::Member {
+            name: "dn_pool_water".into(),
+            verts: vec![vert(0.0, 0.0), vert(6.0, 0.0), vert(6.0, 4.0), vert(0.0, 4.0)],
+            // Top (counter-clockwise from above) and the underside twin.
+            tris: vec![([0, 1, 2], LAYER_WATER, cache::NO_LOOK), ([0, 2, 3], LAYER_WATER, cache::NO_LOOK),
+                ([0, 2, 1], LAYER_WATER, cache::NO_LOOK), ([0, 3, 2], LAYER_WATER, cache::NO_LOOK)],
+            min: [0.0, 0.0, 1.0],
+            max: [6.0, 4.0, 1.0],
+        };
+        let mut runs: [Vec<u8>; 3] = Default::default();
+        let mut out = Payload::default();
+        let area = [-50.0, -50.0, 50.0, 50.0];
+        place(&placement("g", 0.0), &member, DETAIL, area, area, &LaneGrid::new(&[]), false, &mut runs, &mut out);
+        assert_eq!(out.water_triangles, 2);
+        assert_eq!(out.submeshes, [2, 0, 0]);
+        let [r, g, b] = super::super::render::style::WATER_SHALLOW;
+        assert!(runs[0].windows(4).any(|w| w == [r, g, b, 255]));
     }
 
     #[test]

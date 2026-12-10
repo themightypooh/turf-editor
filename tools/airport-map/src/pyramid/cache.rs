@@ -21,6 +21,11 @@ use std::path::{Path, PathBuf};
 pub const LAYER_OPAQUE: u8 = 0;
 pub const LAYER_DECAL: u8 = 1;
 pub const LAYER_GLASS: u8 = 2;
+/// Still water planes inside models (pools, fountains, ponds). Blended in the
+/// game; kept so the ground and the meshes can draw them as water. Files
+/// reduced before this layer existed simply have none; the island ingest
+/// re-pulls resources with pool or water members on `TURF_REFRESH_WATER`.
+pub const LAYER_WATER: u8 = 3;
 pub const NO_LOOK: u16 = u16::MAX;
 /// TMC4: building window shaders (interior-mapped curtain walls,
 /// architectural glass) moved from clay to the glass layer. The layout is
@@ -362,8 +367,12 @@ fn material_shade(
             ].join(" ").to_lowercase();
             let emissive = ["/emissive_source", "/emissive_strength"].iter()
                 .any(|p| extras.pointer(p).is_some_and(|v| !v.is_null()));
-            if emissive || ["water", "glow", "emissive", "light", "neon", "fire"]
-                .iter().any(|k| words.contains(k)) {
+            let glows = emissive || ["glow", "emissive", "light", "neon", "fire"].iter().any(|k| words.contains(k));
+            if !glows && words.contains("water") {
+                // The colour is the ground's water palette, set where it is drawn.
+                return Shade::Flat { rgb: [0, 0, 0], a: 255, layer: LAYER_WATER };
+            }
+            if glows || words.contains("water") {
                 return Shade::Skip;
             }
             return Shade::Flat { rgb: glass_of(avg(base_colour_texture(extras))), a: 255, layer: LAYER_GLASS };

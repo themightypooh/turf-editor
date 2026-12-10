@@ -8,7 +8,7 @@
 //! Output uses the block mesh format (three f32 tile-local coordinates and
 //! RGBA8 per vertex, unindexed), so the client decodes it like the proxies.
 
-use super::cache::{self, LAYER_DECAL};
+use super::cache::{self, LAYER_DECAL, LAYER_WATER};
 use super::placements::Placement;
 use super::preview3d::{append_face, cache_path, placed_member};
 use super::roads3d::Lane;
@@ -148,7 +148,7 @@ fn place(p: &Placement, member: &cache::Member, out: &mut Clay, bounds: [f64; 4]
     let mut seen = HashSet::new();
     let mut kept: Vec<Kept> = Vec::new();
     for &(t, layer, _) in &member.tris {
-        if layer == LAYER_DECAL {
+        if layer == LAYER_DECAL || layer == LAYER_WATER {
             continue;
         }
         let keys = t.map(|i| key(points[i as usize]));

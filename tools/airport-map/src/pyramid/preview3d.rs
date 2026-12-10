@@ -2,7 +2,7 @@
 //! vertices are tile-local x, north-to-south distance, and world elevation.
 
 use super::build::{load_fallback, write_webp, OCEAN_RGB};
-use super::cache::{self, LAYER_DECAL};
+use super::cache::{self, LAYER_DECAL, LAYER_WATER};
 use super::grid::{self, TILE_PX, ZMAX};
 use super::placements::{self, Kind, Placement};
 use super::render::{self, Fallback, LookStore, MARGIN_M, MARGIN_PX, OUT_W, RAS_W, SS, style};
@@ -195,6 +195,10 @@ fn water_at(quads: &[&WaterQuad], x: f64, y: f64) -> f32 {
     quads.iter().filter(|q| q.covers(x, y)).map(|q| q.z).fold(f32::NEG_INFINITY, f32::max)
 }
 
+/// How far above the ground under it a pool or fountain surface may sit and
+/// still be painted on that ground.
+const POOL_REACH: f32 = 3.0;
+
 pub(super) fn ground_tile(
     raster: &render::Raster, fallback: &Fallback, quads: &[&WaterQuad], b: [f64; 4],
     roads: Option<&super::roads3d::Roads>, scale: usize,
@@ -231,10 +235,12 @@ pub(super) fn ground_tile(
             let world_x = b[0] - MARGIN_M + (x as f64 + 0.5) * out_mpp;
             let world_y = b[3] + MARGIN_M - (y as f64 + 0.5) * out_mpp;
             let mut z = f32::NEG_INFINITY;
+            let mut pool = f32::NEG_INFINITY;
             let mut count = 0;
             for sy in y * ss..(y + 1) * ss {
                 for sx in x * ss..(x + 1) * ss {
                     let j = sy * RAS_W + sx;
+                    pool = pool.max(raster.water[j]);
                     if raster.z[j].is_finite() {
                         z = z.max(raster.z[j]);
                         for c in 0..3 {
@@ -259,7 +265,10 @@ pub(super) fn ground_tile(
                 z = fz.unwrap_or(f32::NEG_INFINITY);
                 colours[i] = fc.map_or(style::UNKNOWN, render::style_ground).map(render::srgb_lin);
             }
-            let water = water_at(quads, world_x, world_y);
+            // A pool or fountain counts where it sits just above the ground
+            // here; a plane far above it is not lying on this ground.
+            let pool = if pool <= z + POOL_REACH { pool } else { f32::NEG_INFINITY };
+            let water = water_at(quads, world_x, world_y).max(pool);
             if water.is_finite() && water > z + 0.02 {
                 wet[i] = true;
                 let depth = (water - z).min(60.0);
@@ -511,7 +520,7 @@ pub(super) fn placed_faces(p: &Placement, member: &cache::Member) -> Placed {
     let mut ceilings = Vec::new();
     let mut solid = Vec::new();
     for &(triangle, layer, _) in &member.tris {
-        if layer == LAYER_DECAL {
+        if layer == LAYER_DECAL || layer == LAYER_WATER {
             continue;
         }
         let face = triangle.map(|i| points[i as usize]);
