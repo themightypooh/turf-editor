@@ -9,6 +9,20 @@ extends RefCounted
 
 const PATH := "res://map3d/island/foliage.bin"
 
+static var _bin := ""
+
+## foliage.bin on disk: res:// in the editor; the shipped exe excludes it
+## from its PCK, so there it is read from the project folder one level up
+## from the exe's build\ folder (same rule as map3d.gd's data_root()).
+static func bin_path() -> String:
+	if _bin == "":
+		_bin = PATH
+		if not FileAccess.file_exists(PATH):
+			var beside := OS.get_executable_path().get_base_dir().path_join("../map3d/island/foliage.bin").simplify_path()
+			if FileAccess.file_exists(beside):
+				_bin = beside
+	return _bin
+
 const CLOSE := 0
 const MID := 1
 const FAR := 2
@@ -120,12 +134,12 @@ func triangles(slot: int, lod: int) -> int:
 
 
 func _load() -> void:
-	var packed := FileAccess.get_file_as_bytes(PATH)
+	var packed := FileAccess.get_file_as_bytes(bin_path())
 	var raw := PackedByteArray()
 	if packed.size() > 4:
 		raw = packed.slice(4).decompress(packed.decode_u32(0), FileAccess.COMPRESSION_ZSTD)
 	if raw.size() < 8 or raw.slice(0, 4).get_string_from_ascii() != "FLG2" or raw.decode_u32(4) != FORMS:
-		push_error("Vegetation proxies missing or out of date: run tools/map3d-foliage.gd (" + PATH + ")")
+		push_error("Vegetation proxies missing or out of date: run tools/map3d-foliage.gd (" + bin_path() + ")")
 		for slot in FORMS:
 			_meshes.append([ArrayMesh.new(), ArrayMesh.new(), ArrayMesh.new()])
 		return

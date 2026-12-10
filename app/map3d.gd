@@ -2,6 +2,22 @@
 extends Node3D
 
 const ROOT := "res://map3d"
+
+static var _root := ""
+
+## Where the baked map3d data lives. In the editor that is res://map3d; the
+## shipped exe leaves the data out of its PCK (gigabytes of it), so there it
+## is read from the project folder on disk instead: the exe sits in build\,
+## one level under the folder that holds map3d\.
+static func data_root() -> String:
+	if _root == "":
+		_root = ROOT
+		if not FileAccess.file_exists(ROOT.path_join("island/manifest.json")) and not FileAccess.file_exists(ROOT.path_join("manifest.json")):
+			var beside := OS.get_executable_path().get_base_dir().path_join("../map3d").simplify_path()
+			if FileAccess.file_exists(beside.path_join("island/manifest.json")) or FileAccess.file_exists(beside.path_join("manifest.json")):
+				_root = beside
+	return _root
+
 const TileStream := preload("res://app/map3d_stream.gd")
 const BuildingShader := preload("res://app/map3d_blocks.gdshader")
 const NightLights := preload("res://app/map3d_night.gd")
@@ -42,7 +58,7 @@ var _next_center := Vector2.ZERO
 
 
 func _ready() -> void:
-	var manifest = JSON.parse_string(FileAccess.get_file_as_string((ROOT + "/island" if island else ROOT).path_join("manifest.json")))
+	var manifest = JSON.parse_string(FileAccess.get_file_as_string((data_root() + "/island" if island else data_root()).path_join("manifest.json")))
 	if not manifest is Dictionary or int(manifest.get("version", -1)) != (2 if island else 1):
 		push_error("Build the selected map3d assets first.")
 		return
@@ -63,7 +79,7 @@ func _ready() -> void:
 		add_child(_stream)
 		_building_style = ShaderMaterial.new()
 		_building_style.shader = BuildingShader
-		var data_dir := ROOT.path_join("island")
+		var data_dir := data_root().path_join("island")
 		if not _stream.setup(data_dir, manifest, _origin, _building_style):
 			push_error("Could not load the 3D island overview.")
 			return
@@ -288,7 +304,7 @@ func _tile_corner(tile: Dictionary) -> Vector2:
 
 func _add_ground(tile: Dictionary, grid: Dictionary, side: int, step: float) -> bool:
 	var image := Image.new()
-	if image.load_webp_from_buffer(FileAccess.get_file_as_bytes(ROOT.path_join(tile.ground))) != OK:
+	if image.load_webp_from_buffer(FileAccess.get_file_as_bytes(data_root().path_join(tile.ground))) != OK:
 		push_error("Cannot read ground texture " + str(tile.ground))
 		return false
 	var material := StandardMaterial3D.new()
@@ -359,7 +375,7 @@ func _add_blocks(tile: Dictionary, material: StandardMaterial3D) -> bool:
 
 
 func _read_packed(file: String, length: int) -> PackedByteArray:
-	var packed := FileAccess.get_file_as_bytes(ROOT.path_join(file))
+	var packed := FileAccess.get_file_as_bytes(data_root().path_join(file))
 	if packed.size() < 4 or packed.decode_u32(0) != length:
 		push_error("Invalid airport tile data in " + file)
 		return PackedByteArray()
