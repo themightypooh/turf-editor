@@ -22,8 +22,11 @@ pub const LAYER_OPAQUE: u8 = 0;
 pub const LAYER_DECAL: u8 = 1;
 pub const LAYER_GLASS: u8 = 2;
 pub const NO_LOOK: u16 = u16::MAX;
-const MAGIC: &[u8; 4] = b"TMC3";
-const MAGIC_OLD: &[u8; 4] = b"TMC2";
+/// TMC4: building window shaders (interior-mapped curtain walls,
+/// architectural glass) moved from clay to the glass layer. The layout is
+/// TMC3's, so older files still read; ingest re-pulls them for their glass.
+pub const MAGIC: &[u8; 4] = b"TMC4";
+const MAGIC_OLD: [&[u8; 4]; 2] = [b"TMC3", b"TMC2"];
 /// Lookup maps are kept at up to this many texels a side (2 m on a 512 m section).
 const LOOK_SIDE: usize = 256;
 
@@ -270,6 +273,15 @@ struct Ctx<'a> {
     textures: &'a TexCache,
 }
 
+/// Building window shaders. Curtain walls are mostly interior-mapped windows
+/// (`standard_2lyr_interior` and kin: fake rooms behind the pane), drawn
+/// opaque in the game, so the alpha mode alone files them as clay.
+/// Vehicle glass is never a map surface.
+fn is_window_shader(shader: &str) -> bool {
+    !shader.contains("vehicle")
+        && (shader.ends_with("_interior") || shader == "standard_interior" || shader.starts_with("standard_glass"))
+}
+
 fn material_shade(
     material: &glbx::Material,
     params: Option<&Value>,
@@ -294,6 +306,20 @@ fn material_shade(
     let tint = |rgb: [u8; 3]| -> [u8; 3] {
         std::array::from_fn(|i| (rgb[i] as f64 * factor[i].clamp(0.0, 1.0)).round() as u8)
     };
+    let glass_of = |found: Option<([u8; 3], u8)>| -> [u8; 3] {
+        let glass = [118u8, 138, 150];
+        match found {
+            Some((rgb, _)) => {
+                let t = tint(rgb);
+                std::array::from_fn(|i| ((u16::from(t[i]) + u16::from(glass[i])) / 2) as u8)
+            }
+            None => glass,
+        }
+    };
+    let shader = extras.pointer("/classification/shader").and_then(Value::as_str).unwrap_or("");
+    if class != "decal" && is_window_shader(shader) {
+        return Shade::Flat { rgb: glass_of(avg(base_colour_texture(extras))), a: 255, layer: LAYER_GLASS };
+    }
     if class == "terrain_multilayer" {
         if let Some((hash, dds)) = texture_for(extras, &["lookuptexture"]) {
             let colours: [[u8; 3]; 4] = std::array::from_fn(|k| {
@@ -340,15 +366,7 @@ fn material_shade(
                 .iter().any(|k| words.contains(k)) {
                 return Shade::Skip;
             }
-            let glass = [118u8, 138, 150];
-            let rgb = match avg(base_colour_texture(extras)) {
-                Some((rgb, _)) => {
-                    let t = tint(rgb);
-                    std::array::from_fn(|i| ((u16::from(t[i]) + u16::from(glass[i])) / 2) as u8)
-                }
-                None => glass,
-            };
-            return Shade::Flat { rgb, a: 255, layer: LAYER_GLASS };
+            return Shade::Flat { rgb: glass_of(avg(base_colour_texture(extras))), a: 255, layer: LAYER_GLASS };
         }
         let Some((rgb, a)) = avg(base_colour_texture(extras)) else { return Shade::Skip };
         let a = (a as f64 * factor[3].clamp(0.0, 1.0)).round() as u8;
@@ -581,7 +599,7 @@ pub fn read(path: &Path) -> Result<Resource> {
         Ok(s)
     };
     let magic = take(4)?;
-    if magic != MAGIC && magic != MAGIC_OLD {
+    if magic != MAGIC && !MAGIC_OLD.iter().any(|m| magic == *m) {
         return Err(invalid("Not a current mesh cache file").into());
     }
     let nlooks = u32::from_le_bytes(take(4)?.try_into()?) as usize;

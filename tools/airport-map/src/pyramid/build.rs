@@ -150,14 +150,14 @@ pub(super) fn ingest(
 ) -> Result<(usize, Vec<(String, String)>)> {
     fs::create_dir_all(cache_dir)?;
     fs::create_dir_all(root)?;
-    // Only a current (TMC3) cache file counts as present; older files are
+    // Only a current (cache::MAGIC) cache file counts as present; older files are
     // re-pulled so glass models reduced without glass get their skin.
     // The version check opens every cache file, so run it in parallel.
     let needed_vec: Vec<&String> = needed.iter().collect();
     let mut missing_idx: Vec<usize> = needed_vec.par_iter().enumerate()
         .filter(|(_, id)| {
             let off = id.rsplit_once('@').map_or(id.as_str(), |(_, o)| o);
-            super::cache::version(&cache_dir.join(format!("{off}.tmc"))) != Some(*b"TMC3")
+            super::cache::version(&cache_dir.join(format!("{off}.tmc"))) != Some(*super::cache::MAGIC)
         })
         .map(|(i, _)| i)
         .collect();
@@ -330,7 +330,7 @@ pub fn cmd_ingest(args: &[PathBuf]) -> Result<()> {
     let reported: BTreeSet<String> = failures.iter().map(|f| f.0.clone()).collect();
     for id in &needed {
         let off = id.rsplit_once('@').map_or(id.as_str(), |(_, o)| o);
-        if super::cache::version(&cache_dir.join(format!("{off}.tmc"))) != Some(*b"TMC3") && !reported.contains(id) {
+        if super::cache::version(&cache_dir.join(format!("{off}.tmc"))) != Some(*super::cache::MAGIC) && !reported.contains(id) {
             failures.push((id.clone(), "not in cache after ingest".to_owned()));
         }
     }
