@@ -13,6 +13,10 @@ func _ready() -> void:
 	call_deferred("_retitle")
 	RenderingServer.set_default_clear_color(UITheme.BG0)
 	get_tree().set_auto_accept_quit(false)
+	var probe := _probe_arg()
+	if not probe.is_empty():
+		_run_probe(probe)
+		return
 	var live := LiveLink.new()
 	live.name = "LiveLink"
 	add_child(live)
@@ -21,6 +25,48 @@ func _ready() -> void:
 		_open_room(arg_room)
 	else:
 		_show_home()
+
+
+## Test hook for the packaged exe, which ignores --script:
+##   TURF.exe [--headless] -- --turf-probe <abs.gd> [probe args]
+## The probe is a GDScript (any base that can be new()'d) with
+##   func run(main: Node, args: PackedStringArray) -> int   (may await)
+## Its return value is the exit code. A watchdog quits with 124 after
+## --turf-probe-timeout seconds (default 600) so a probe can never hang the exe.
+func _probe_arg() -> PackedStringArray:
+	var args := OS.get_cmdline_user_args()
+	var i := args.find("--turf-probe")
+	if i < 0 or i + 1 >= args.size():
+		return PackedStringArray()
+	return args.slice(i + 1)
+
+
+func _run_probe(args: PackedStringArray) -> void:
+	var path := args[0]
+	var rest := args.slice(1)
+	var timeout := 600.0
+	var t := rest.find("--turf-probe-timeout")
+	if t >= 0 and t + 1 < rest.size():
+		timeout = rest[t + 1].to_float()
+	get_tree().create_timer(timeout, true, false, true).timeout.connect(func():
+		printerr("turf-probe: timeout after %ss" % timeout)
+		get_tree().quit(124))
+	var src := FileAccess.get_file_as_string(path)
+	if src.is_empty():
+		printerr("turf-probe: cannot read %s" % path)
+		get_tree().quit(2)
+		return
+	var script := GDScript.new()
+	script.source_code = src
+	if script.reload() != OK:
+		printerr("turf-probe: compile failed %s" % path)
+		get_tree().quit(3)
+		return
+	var probe = script.new()
+	if probe is Node:
+		add_child(probe)
+	var code = await probe.run(self, rest)
+	get_tree().quit(int(code) if code != null else 0)
 
 
 func _retitle() -> void:
