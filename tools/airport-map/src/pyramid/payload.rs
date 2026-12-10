@@ -58,6 +58,8 @@ pub(super) struct Payload {
     pub lane_triangles: usize,
     /// Pool, fountain and pond surfaces drawn as water.
     pub water_triangles: usize,
+    /// Small buildings drawn as one block on a coarse level.
+    pub block_buildings: usize,
     pub skipped_without_surfaces: Vec<String>,
     /// Largest per-placement triangle contributors (member, triangles).
     pub top_contributors: Vec<(String, usize)>,
@@ -128,6 +130,81 @@ fn slender(face: [Point; 3], weld: f64) -> bool {
     let n = normal(&face);
     let width = n[0].hypot(n[1]).hypot(n[2]) / longest.max(1e-9);
     longest >= 4.0 * weld && width < weld
+}
+
+/// A small building on a coarse level: its bounding box as one block (a
+/// roof and four walls, ten triangles) in its own roof and wall colours.
+/// Coarse welds would tear a small model apart, and leaving it out made it
+/// pop in on zoom. Only members shaped like a building qualify: at least
+/// 2 m tall, 6 m2 of footprint, and a roof covering half of it. Walls,
+/// fences and rails are skipped at these levels.
+fn place_block(p: &Placement, member: &cache::Member, bounds: [f64; 4], clip: [f64; 4],
+    runs: &mut [Vec<u8>; 3], out: &mut Payload)
+{
+    let [lx0, ly0, lz0] = member.min.map(f64::from);
+    let [lx1, ly1, lz1] = member.max.map(f64::from);
+    let (sx, sy) = ((lx1 - lx0) * p.scale_xy, (ly1 - ly0) * p.scale_xy);
+    let height = (lz1 - lz0) * p.scale_z;
+    if height < 2.0 || sx * sy < 6.0 {
+        return;
+    }
+    let local: Vec<Point> = member.verts.iter().map(|v| v.p.map(f64::from)).collect();
+    // Roof cover (projected), and area-weighted roof and wall colours.
+    let mut cover = 0.0;
+    let mut sums = [([0.0; 3], 0.0); 2];
+    for &(t, layer, _) in &member.tris {
+        if layer == LAYER_DECAL || layer == LAYER_WATER {
+            continue;
+        }
+        let n = normal(&t.map(|i| local[i as usize]));
+        let length = n[0].hypot(n[1]).hypot(n[2]);
+        if length < 1e-9 {
+            continue;
+        }
+        let roof = n[2] / length > 0.7;
+        if roof {
+            cover += 0.5 * n[2];
+        }
+        let (sum, weight) = &mut sums[usize::from(!roof)];
+        let rgba = member.verts[t[0] as usize].rgba;
+        for c in 0..3 {
+            sum[c] += f64::from(rgba[c]) * length * 0.5;
+        }
+        *weight += length * 0.5;
+    }
+    if cover < 0.5 * (lx1 - lx0) * (ly1 - ly0) {
+        return;
+    }
+    let mean = |(sum, weight): ([f64; 3], f64)| -> Option<[u8; 3]> {
+        (weight > 0.0).then(|| sum.map(|v| (v / weight).round().clamp(0.0, 255.0) as u8))
+    };
+    let roof = mean(sums[0]).unwrap_or(super::clay3d::CLAY);
+    let wall = mean(sums[1]).unwrap_or(roof);
+    let corner = |x: f64, y: f64, z: f64| p.place_f64([x, y, z]);
+    let [a0, b0, c0, d0] = [corner(lx0, ly0, lz0), corner(lx1, ly0, lz0), corner(lx1, ly1, lz0), corner(lx0, ly1, lz0)];
+    let [a1, b1, c1, d1] = [corner(lx0, ly0, lz1), corner(lx1, ly0, lz1), corner(lx1, ly1, lz1), corner(lx0, ly1, lz1)];
+    let centre: Point = std::array::from_fn(|i| (a0[i] + c1[i]) * 0.5);
+    let (base, top) = (a0[2].min(c0[2]), a1[2].max(c1[2]));
+    let quads = [
+        ([a1, b1, c1, d1], roof, 1.0),
+        ([a0, b0, b1, a1], wall, 0.0),
+        ([b0, c0, c1, b1], wall, 0.0),
+        ([c0, d0, d1, c1], wall, 0.0),
+        ([d0, a0, a1, d1], wall, 0.0),
+    ];
+    for (q, colour, up) in quads {
+        for tri in [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] {
+            let n = normal(&tri);
+            let mid: Point = std::array::from_fn(|i| (tri[0][i] + tri[1][i] + tri[2][i]) / 3.0 - centre[i]);
+            // Outward faces only: back-face culling hides an inward one.
+            let face = if n[0] * mid[0] + n[1] * mid[1] + n[2] * mid[2] < 0.0 { [tri[0], tri[2], tri[1]] } else { tri };
+            let colours = face.map(|v| opaque_colour([colour[0], colour[1], colour[2], 255], up, v[2], base, top));
+            let added = append_face(&mut runs[0], face, colours, bounds, clip);
+            out.submeshes[0] += added;
+            out.triangles += added;
+        }
+    }
+    out.block_buildings += 1;
 }
 
 /// Welds one placed member to the LOD grid and appends its faces to the
@@ -314,7 +391,11 @@ pub(super) fn bake<'a>(
             continue;
         }
         let before = out.triangles;
-        place(p, member, spec, bounds, clip, &grid, deck(p), &mut runs, &mut out);
+        if p.category == Category::Small && spec.min_face_area >= PARENT1.min_face_area {
+            place_block(p, member, bounds, clip, &mut runs, &mut out);
+        } else {
+            place(p, member, spec, bounds, clip, &grid, deck(p), &mut runs, &mut out);
+        }
         out.top_contributors.push((p.member.clone(), out.triangles - before));
     }
     out.top_contributors.sort_by(|a, b| b.1.cmp(&a.1));
@@ -385,6 +466,53 @@ mod tests {
         assert!(raw[36..HEADER_BYTES].iter().all(|&b| b == 0));
         // 3 triangles x 60 B/vertex-run layout after the header.
         assert_eq!(raw.len(), HEADER_BYTES + 3 * 60);
+    }
+
+    #[test]
+    fn small_buildings_are_one_outward_block_on_coarse_levels() {
+        let v = |x: f32, y: f32, z: f32| cache::Vert { p: [x, y, z], rgba: [150, 120, 100, 255], uv: [0.0; 2] };
+        // A 4 x 3 m shed, 3 m tall: roof (up) and one wall.
+        let shed = cache::Member {
+            name: "sb_shed".into(),
+            verts: vec![v(0.0, 0.0, 3.0), v(4.0, 0.0, 3.0), v(4.0, 3.0, 3.0), v(0.0, 3.0, 3.0), v(0.0, 0.0, 0.0), v(4.0, 0.0, 0.0)],
+            tris: vec![([0, 1, 2], 0, cache::NO_LOOK), ([0, 2, 3], 0, cache::NO_LOOK), ([4, 5, 1], 0, cache::NO_LOOK)],
+            min: [0.0, 0.0, 0.0],
+            max: [4.0, 3.0, 3.0],
+        };
+        // A 6 m long garden wall: no roof to speak of.
+        let wall = cache::Member {
+            name: "sb_wall".into(),
+            verts: vec![v(0.0, 0.0, 0.0), v(6.0, 0.0, 0.0), v(6.0, 0.0, 2.2), v(0.0, 2.0, 2.2)],
+            tris: vec![([0, 1, 2], 0, cache::NO_LOOK)],
+            min: [0.0, 0.0, 0.0],
+            max: [6.0, 2.0, 2.2],
+        };
+        let area = [-50.0, -50.0, 50.0, 50.0];
+        let mut p = placement("g", 10.0);
+        p.category = Category::Small;
+        let mut runs: [Vec<u8>; 3] = Default::default();
+        let mut out = Payload::default();
+        place_block(&p, &shed, area, area, &mut runs, &mut out);
+        assert_eq!((out.block_buildings, out.triangles, out.submeshes), (1, 10, [10, 0, 0]));
+        place_block(&p, &wall, area, area, &mut runs, &mut out);
+        assert_eq!(out.block_buildings, 1);
+        // Back to world space (write_face stores x - west, north - y, z and
+        // swaps two corners for Godot's clockwise front faces): every face
+        // must then face away from the block's centre.
+        let tris: Vec<[Point; 3]> = runs[0].chunks_exact(48).map(|t| {
+            let corner = |k: usize| {
+                let f = |i: usize| f64::from(f32::from_le_bytes(t[k * 16 + i * 4..k * 16 + i * 4 + 4].try_into().unwrap()));
+                [f(0) + area[0], area[3] - f(1), f(2)]
+            };
+            [corner(0), corner(2), corner(1)]
+        }).collect();
+        assert_eq!(tris.len(), 10);
+        let centre = [12.0, 1.5, 1.5];
+        for t in &tris {
+            let n = normal(t);
+            let mid: Point = std::array::from_fn(|i| (t[0][i] + t[1][i] + t[2][i]) / 3.0 - centre[i]);
+            assert!(n[0] * mid[0] + n[1] * mid[1] + n[2] * mid[2] > 0.0, "{t:?}");
+        }
     }
 
     #[test]

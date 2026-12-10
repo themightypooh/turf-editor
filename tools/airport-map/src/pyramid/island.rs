@@ -246,7 +246,7 @@ fn write_node(inputs: &Inputs, meshes: &mut payload::Meshes, level: usize, (x, y
         "guid_count": guid_count(inputs, level, x, y),
         "baked_placements": owned.len(), "scenery": scenery,
         "decal_triangles": baked.decal_triangles, "lane_triangles": baked.lane_triangles,
-        "water_triangles": baked.water_triangles,
+        "water_triangles": baked.water_triangles, "block_buildings": baked.block_buildings,
         "skipped": baked.skipped_without_surfaces.len(),
         "over_budget": shaped(&baked) > budget,
         "top": baked.top_contributors,

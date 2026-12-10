@@ -170,7 +170,10 @@ pub fn classify(name: &str, kind: &str, scope: &str, reach: f64) -> (Category, u
     if reach >= 8.0 {
         (Category::Structure, LOD_DETAIL | LOD_PARENT1 | LOD_PARENT0)
     } else {
-        (Category::Small, LOD_DETAIL)
+        // Coarse levels draw small buildings as simple blocks (payload
+        // `place_block`) so they do not pop in on zoom; other small
+        // structures (walls, fences, rails) are left out there.
+        (Category::Small, LOD_DETAIL | LOD_PARENT1 | LOD_PARENT0)
     }
 }
 
@@ -651,7 +654,7 @@ mod tests {
         let e = ("entity", "instance");
         assert_eq!(classify("n01_e04_001_hd", e.0, e.1, 64.0), (Category::Terrain, 0));
         assert_eq!(classify("dn_tower", e.0, e.1, 20.0), (Category::Structure, 0b111));
-        assert_eq!(classify("dn_shed", e.0, e.1, 3.0), (Category::Small, LOD_DETAIL));
+        assert_eq!(classify("dn_shed", e.0, e.1, 3.0), (Category::Small, LOD_DETAIL | LOD_PARENT1 | LOD_PARENT0));
         assert_eq!(classify("prefab_wall", e.0, e.1, 3.0), (Category::Prefab, LOD_DETAIL | LOD_PARENT1));
         assert_eq!(classify("prefab_wall", e.0, e.1, 9.0), (Category::Prefab, 0b111));
         assert_eq!(classify("prop_bench", e.0, e.1, 2.0), (Category::Prop, LOD_DETAIL));
