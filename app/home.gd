@@ -1,59 +1,67 @@
-## Home screen, three states from one refresh() path:
-##   A  first run (0 rooms, no assets): a centred welcome column with 3 numbered steps
-##      (load game assets -> draw your first building -> build & install).
-##   B  assets loaded, still 0 rooms: step 1 collapses to a green-checked row, the
-##      New building card is the hero, step 3 stays as a quiet line.
-##   C  1+ rooms: the same centred column as B (same header block, same compact assets
-##      status row), then a "Your scenes" section header (count + Open folder pill) over a
-##      responsive, centred grid of scene cards (New scene first, same size as the scene
-##      cards), then the quiet EXPORT hint.
+## Home screen, variant C (docs/workflow.md, values from docs/ui-system.md):
+##   logo + TURF on top, New room and Open map as two equal 360 x 280 tiles, a smaller Open... under
+##   them, and the game folder as one quiet line at the bottom with a Change link.
+##   Open... slides a 560 px list of saved rooms and areas in from the right (newest first).
+##   New room asks for a name in a centred "Name your room" popup, then opens a plain empty room.
+## Nothing on this screen is smaller than 18 px.
 class_name HomeScreen
 extends Control
 
 signal open_room(dir: String)
+signal game_library_changed
 
 const IslandMapWindow := preload("res://app/map3d_window.gd")
 
-const BG0 := Color("0b0c10")
-const BG1 := Color("121419")
-const BG2 := Color("191c22")
-const BG3 := Color("20242c")
-const LINE := Color("262a33")
-const LINE2 := Color("343a46")
-const TEXT := Color("eceef2")
-const TEXT2 := Color("9aa1ad")
-const TEXT3 := Color("5f6673")
+# docs/ui-system.md colours
+const BG := Color("0f1016")
+const PANEL := Color("1c1e27")
+const CARD := Color("252833")
+const CARD_HOVER := Color("2c303b")
+const BUTTON := Color("30343f")
+const BUTTON_HOVER := Color("3a3f4d")
+const TEXT := Color("f2f3f6")
+const TEXT2 := Color("b8bfcc")
+const LINE := Color("6b7385")
+const DIVIDER := Color("3a3f4c")
+const PRIMARY := Color("c81a77")
+const PRIMARY_HOVER := Color("d8288a")
 const ACCENT := Color("ff3ea5")
-const OK_C := Color("3ecf8e")
-const WARN_C := Color("f5b041")
-const INFO_C := Color("3ec6ff")
-const CARD_W := 320
-const THUMB_H := 230
-const COL_W := 760               # width of the centred content column (all three states)
-const TAGLINE := "3D scene & level editor — create custom spaces, buildings, and interiors."
+const SELECTED_BG := Color("3a1a2c")
+const FOCUS := Color("ff8fcf")
+const OK_TEXT := Color("6fe3aa")
+const DANGER_TEXT := Color("ff9a9e")
+const SHEET_W := 560.0
 
-var _flow: HFlowContainer
 var _err_lbl: Label
 var _rooms: PackedStringArray = []
-var _content: VBoxContainer      # everything the screen shows, rebuilt by refresh_rooms()
-var _top_pad: Control            # expanding spacers around _content: centre it vertically
-var _bot_pad: Control            # while it is shorter than the window (all three states)
-var _ml_layout := "compact"      # how the asset row is presented: "step" (A) / "compact" (B, C)
-var _ml_check: TextureRect       # the green check in the compact assets row (hidden when nothing is loaded)
-var _built_state := ""           # the state the screen was last built for: "A", "B" or "C"
+var _probe := RoomDoc.new()
+
+# the Open... side sheet
+var _sheet: PanelContainer
+var _sheet_list: VBoxContainer
+var _sheet_open: Button
+var _sheet_empty: Label
+var _sheet_pick := ""
+var _sheet_tw: Tween
+
+# the "Name your room" popup
+var _name_layer: Control
+var _name_edit: LineEdit
+var _name_err: Label
+
+# rename / delete confirm
 var _ask_dlg: ConfirmationDialog
 var _ask_edit: LineEdit
 var _ask_lbl: Label
 var _ask_cb: Callable
-var _count_lbl: Label
-var _probe := RoomDoc.new()
-signal game_library_changed
 
+# game folder + prop loading (bottom line)
 var _ml := ModelLoad.new()
 var _chooser: LoadChooser
 var _ld_was_busy := false
 var _ml_status: Label
-var _ml_btn: Button
+var _ml_btn: Button         # Load props / Load more
+var _ml_change: Button      # Change (pick another game folder)
 var _ml_stop: Button
 var _ml_progress: ProgressBar
 var _ml_percent: Label
@@ -61,13 +69,16 @@ var _ml_poll := 0.0
 var _ml_tick := 0.0
 var _game_dlg: FileDialog
 
+var _area_win: AreaOpen
+var _island_win: Window
+
 
 func _init() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
 static func preview_path(dir: String) -> String:
-	## The editor may save a picture of the room here (shown on its card instead of the drawn plan).
+	## The editor may save a picture of the room here.
 	return dir.path_join(".preview.webp")
 
 
@@ -78,277 +89,520 @@ static func svg_tex(svg: String, scale := 1.0) -> Texture2D:
 	return ImageTexture.create_from_image(img)
 
 
+# ---------------------------------------------------------------- small builders
+static func _lbl(t: String, px: int, weight := 400, col := TEXT) -> Label:
+	var l := Label.new()
+	l.text = t
+	l.add_theme_font_override("font", UITheme.font(weight))
+	l.add_theme_font_size_override("font_size", px)
+	l.add_theme_color_override("font_color", col)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return l
+
+
+static func _sb(bg: Color, border := Color.TRANSPARENT, bw := 2, radius := 8, pad := Vector4(16, 8, 16, 8)) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = bg
+	s.border_color = border
+	s.set_border_width_all(bw if border.a > 0.0 else 0)
+	s.set_corner_radius_all(radius)
+	s.content_margin_left = pad.x
+	s.content_margin_top = pad.y
+	s.content_margin_right = pad.z
+	s.content_margin_bottom = pad.w
+	return s
+
+
+static func _focus_ring(radius := 8) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.draw_center = false
+	s.border_color = FOCUS
+	s.set_border_width_all(3)
+	s.set_corner_radius_all(radius + 3)
+	s.expand_margin_left = 3
+	s.expand_margin_top = 3
+	s.expand_margin_right = 3
+	s.expand_margin_bottom = 3
+	return s
+
+
+## A 56 px button: kind "primary" (pink fill, white text) or "" (normal).
+static func _btn(t: String, kind := "", h := 56, px := 20) -> Button:
+	var b := Button.new()
+	b.text = t
+	b.custom_minimum_size = Vector2(0, h)
+	b.focus_mode = Control.FOCUS_ALL
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.add_theme_font_override("font", UITheme.font(600))
+	b.add_theme_font_size_override("font_size", px)
+	var fill := PRIMARY if kind == "primary" else BUTTON
+	var hover := PRIMARY_HOVER if kind == "primary" else BUTTON_HOVER
+	var edge := PRIMARY if kind == "primary" else LINE
+	b.add_theme_stylebox_override("normal", _sb(fill, edge))
+	b.add_theme_stylebox_override("hover", _sb(hover, edge))
+	b.add_theme_stylebox_override("pressed", _sb(hover, ACCENT))
+	b.add_theme_stylebox_override("disabled", _sb(Color(fill, 0.5), Color(edge, 0.5)))
+	b.add_theme_stylebox_override("focus", _focus_ring())
+	for k in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(k, Color.WHITE if kind == "primary" else TEXT)
+	b.add_theme_color_override("font_disabled_color", TEXT2)
+	return b
+
+
+## A flat text link in the focus pink (18 px), used on the bottom line.
+static func _link(t: String) -> Button:
+	var b := Button.new()
+	b.text = t
+	b.flat = true
+	b.focus_mode = Control.FOCUS_ALL
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.custom_minimum_size = Vector2(48, 48)
+	b.add_theme_font_override("font", UITheme.font(600))
+	b.add_theme_font_size_override("font_size", 18)
+	for k in ["font_color", "font_focus_color"]:
+		b.add_theme_color_override(k, FOCUS)
+	b.add_theme_color_override("font_hover_color", Color.WHITE)
+	b.add_theme_color_override("font_pressed_color", Color.WHITE)
+	b.add_theme_stylebox_override("focus", _focus_ring())
+	for k in ["normal", "hover", "pressed"]:
+		b.add_theme_stylebox_override(k, _sb(Color.TRANSPARENT, Color.TRANSPARENT, 0, 8, Vector4(8, 4, 8, 4)))
+	return b
+
+
+# ---------------------------------------------------------------- layout
 func _ready() -> void:
 	var bg := ColorRect.new()
-	bg.color = BG0
+	bg.color = BG
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
 
-	var scroll := ScrollContainer.new()
-	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	add_child(scroll)
-	var outer := MarginContainer.new()
-	outer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	outer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	for k in ["left", "right"]:
-		outer.add_theme_constant_override("margin_" + k, 56)
-	outer.add_theme_constant_override("margin_top", 40)
-	outer.add_theme_constant_override("margin_bottom", 40)
-	scroll.add_child(outer)
-	# The content sits between two expanding spacers: when it is shorter than the
-	# window (first run, no rooms) it is vertically centred; when it is taller the
-	# spacers collapse to 0 and it scrolls from the top as before.
-	var wrap := VBoxContainer.new()
-	wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	outer.add_child(wrap)
-	var top_pad := Control.new()
-	top_pad.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	top_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	wrap.add_child(top_pad)
-	_top_pad = top_pad
-	_content = UITheme.col(24)
-	_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	wrap.add_child(_content)
-	var bot_pad := Control.new()
-	bot_pad.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	bot_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	wrap.add_child(bot_pad)
-	_bot_pad = bot_pad
+	# the centred column: title block, the two big tiles, Open...
+	var cc := CenterContainer.new()
+	cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cc.offset_bottom = -96   # keep clear of the game folder line
+	add_child(cc)
+	var col := UITheme.col(48)
+	cc.add_child(col)
 
+	var title := UITheme.row(16)
+	title.alignment = BoxContainer.ALIGNMENT_CENTER
+	var logo := TextureRect.new()
+	logo.texture = Brand.logo(128, 64)
+	logo.custom_minimum_size = Vector2(64, 64)
+	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	title.add_child(logo)
+	title.add_child(_lbl("TURF", 48, 700))
+	col.add_child(title)
+
+	var tiles := UITheme.row(24)
+	tiles.alignment = BoxContainer.ALIGNMENT_CENTER
+	tiles.add_child(_tile("plus", "New room", "Start an empty room", _ask_new_room))
+	tiles.add_child(_tile("map-pin", "Open map", "Pick a spot on the island", _open_area))
+	col.add_child(tiles)
+
+	var open_btn := _btn("Open…", "", 56, 22)
+	open_btn.name = "OpenSaved"
+	open_btn.custom_minimum_size.x = 360
+	open_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	open_btn.tooltip_text = "Your saved rooms and areas"
+	open_btn.pressed.connect(_show_sheet)
+	col.add_child(open_btn)
+
+	_err_lbl = _lbl("", 18, 400, DANGER_TEXT)
+	_err_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_err_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_err_lbl.custom_minimum_size.x = 744
+	col.add_child(_err_lbl)
+
+	_build_status_line()
+	_build_sheet()
+	_build_name_popup()
 	_build_ask_dialog()
 	refresh_rooms()
 
 
-func _process(dt: float) -> void:
-	if _err_lbl and is_instance_valid(_err_lbl):
-		_err_lbl.visible = _err_lbl.text != ""
-	var ld := PropLoader.current()
-	var ld_busy := ld != null and ld.busy()
-	if ld_busy or _ld_was_busy:
-		_ml_poll += dt
-		_ml_tick += dt
-		if _ml_poll >= 0.5 or (_ld_was_busy and not ld_busy):
-			_ml_poll = 0.0
-			if _ld_was_busy and not ld_busy:
-				game_library_changed.emit()
-			_ld_was_busy = ld_busy
-			_ml_refresh()
-			if _err_lbl and is_instance_valid(_err_lbl) and ld and not ld.error.is_empty():
-				_err_lbl.text = ld.error
-	if _ml.busy():
-		_ml_poll += dt
-		_ml_tick += dt
-		if _ml_poll >= 0.5:
-			_ml_poll = 0.0
-			var before := _ml.step
-			_ml.poll()
-			if before == "extract" and _ml.step != "extract":
-				game_library_changed.emit()
-			_ml_refresh()
-			if _err_lbl and is_instance_valid(_err_lbl) and not _ml.error.is_empty():
-				_err_lbl.text = _ml.error
+## One of the two big 360 x 280 tiles: pink icon, 36 px label, one 20 px line.
+func _tile(icon: String, label: String, sub: String, cb: Callable) -> Button:
+	var b := Button.new()
+	b.name = label.replace(" ", "")
+	b.custom_minimum_size = Vector2(360, 280)
+	b.focus_mode = Control.FOCUS_ALL
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.tooltip_text = sub
+	b.add_theme_stylebox_override("normal", _sb(CARD, LINE, 3, 10))
+	b.add_theme_stylebox_override("hover", _sb(CARD_HOVER, ACCENT, 3, 10))
+	b.add_theme_stylebox_override("pressed", _sb(SELECTED_BG, ACCENT, 3, 10))
+	b.add_theme_stylebox_override("focus", _focus_ring(10))
+	var v := UITheme.col(16)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ic := UITheme.icon_rect(icon, 72, ACCENT)
+	ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	v.add_child(ic)
+	var l := _lbl(label, 36, 700)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(l)
+	var s := _lbl(sub, 20, 400, TEXT2)
+	s.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(s)
+	b.add_child(v)
+	b.pressed.connect(cb)
+	return b
 
 
-# ---------------------------------------------------------------- three states
-## One refresh path for the whole screen: count rooms + the assets-loaded flag, then
-## rebuild everything below the window top.
-##   A  first run (0 rooms, assets not loaded): centred welcome column, 3 numbered steps
-##   B  assets loaded, still 0 rooms: step 1 collapses to a checked row, New building is the hero
-##   C  1+ rooms: today's room grid, with Open folder moved into the YOUR ROOMS row
+## The game folder line, 32 px from the bottom: status, Load props, Change, and progress while loading.
+func _build_status_line() -> void:
+	var bar := UITheme.col(8)
+	bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	bar.offset_bottom = -32
+	add_child(bar)
+	var row := UITheme.row(8)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_ml_status = _lbl("", 18, 400, TEXT2)
+	_ml_status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(_ml_status)
+	_ml_btn = _link("Load props")
+	_ml_btn.tooltip_text = "Choose which groups of game props to load"
+	_ml_btn.pressed.connect(_ml_pressed)
+	row.add_child(_ml_btn)
+	_ml_change = _link("Change")
+	_ml_change.tooltip_text = "Pick a different game folder (the one with levels.rpf in it)"
+	_ml_change.pressed.connect(_pick_game_folder)
+	row.add_child(_ml_change)
+	_ml_stop = _link("Stop")
+	_ml_stop.tooltip_text = "Stop loading (you can pick it up again later)"
+	_ml_stop.pressed.connect(_stop_loading)
+	row.add_child(_ml_stop)
+	bar.add_child(row)
+	var prow := UITheme.row(12)
+	prow.alignment = BoxContainer.ALIGNMENT_CENTER
+	_ml_progress = ProgressBar.new()
+	_ml_progress.custom_minimum_size = Vector2(480, 12)
+	_ml_progress.show_percentage = false
+	_ml_progress.add_theme_stylebox_override("background", _sb(PANEL, LINE, 1, 6, Vector4.ZERO))
+	_ml_progress.add_theme_stylebox_override("fill", _sb(ACCENT, Color.TRANSPARENT, 0, 6, Vector4.ZERO))
+	_ml_progress.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	prow.add_child(_ml_progress)
+	_ml_percent = _lbl("", 18, 600)
+	_ml_percent.custom_minimum_size.x = 56
+	prow.add_child(_ml_percent)
+	bar.add_child(prow)
+
+
+# ---------------------------------------------------------------- rooms list
 func refresh_rooms() -> void:
 	_rooms = RoomDoc.list_rooms()
-	var state := "C" if not _rooms.is_empty() else ("B" if ModelLoad.loaded_count() > 0 and _ml.step != "extract" else "A")
-	_built_state = state
-	# All three states are centred vertically while they are shorter than the window;
-	# once the content is taller the spacers collapse to 0 and it scrolls from the top.
-	_top_pad.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_bot_pad.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	for c in _content.get_children():
-		c.queue_free()
-	_flow = null
-	_count_lbl = null
-	if state == "A":
-		_build_first_run()
-	elif state == "B":
-		_build_first_building()
-	else:
-		_build_rooms_grid()
+	if _sheet_list:
+		_fill_sheet()
 	_ml_refresh()
 
 
-## The screen crosses a state boundary when loading finishes (nothing -> loaded) or
-## assets disappear: rebuild once through the same path. Called from _ml_refresh.
-func _maybe_relayout() -> void:
-	if _built_state == "" or _content == null:
-		return
-	var want := "C" if not _rooms.is_empty() else ("B" if ModelLoad.loaded_count() > 0 and _ml.step != "extract" else "A")
-	if want != _built_state:
-		refresh_rooms.call_deferred()
+func _room_edited(dir: String) -> int:
+	var t := 0
+	for f in ["layout.json", "interior.json", "source.json"]:
+		var p := dir.path_join(f)
+		if FileAccess.file_exists(p):
+			t = maxi(t, FileAccess.get_modified_time(p))
+	return t
 
 
-## The centred onboarding column (max ~760 px wide).
-func _welcome_col() -> VBoxContainer:
-	var v := UITheme.col(16)
-	v.custom_minimum_size.x = COL_W
-	v.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	return v
+func _room_kind(dir: String) -> String:
+	var src = RoomDoc.read_json(dir.path_join("source.json"), {})
+	var it = RoomDoc.read_json(dir.path_join("interior.json"), {})
+	var k := ""
+	if typeof(it) == TYPE_DICTIONARY:
+		k = str(it.get("kind", ""))
+	if k == "" and typeof(src) == TYPE_DICTIONARY:
+		k = str(src.get("kind", ""))
+	return "Area" if k == "area" else "Room"
 
 
-## Logo + title + the one state-aware line under them.
-func _header_block(title_txt: String, sub: String) -> Control:
-	var hdr := UITheme.row(14)
-	var logo := TextureRect.new()
-	logo.texture = Brand.logo(80, 40)
-	logo.custom_minimum_size = Vector2(40, 40)
-	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	logo.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	hdr.add_child(logo)
-	var tcol := UITheme.col(2)
-	tcol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tcol.add_child(UITheme.label(title_txt, "Display"))
-	var t2 := Label.new()
-	t2.text = sub
-	t2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	t2.add_theme_font_size_override("font_size", 13)
-	t2.add_theme_color_override("font_color", TEXT2)
-	tcol.add_child(t2)
-	hdr.add_child(tcol)
-	return hdr
+static func _ago(t: int) -> String:
+	if t <= 0:
+		return "never edited"
+	var d := int(Time.get_unix_time_from_system()) - t
+	if d < 90:
+		return "edited just now"
+	if d < 3600:
+		return "edited %d min ago" % (d / 60)
+	if d < 86400:
+		var h := d / 3600
+		return "edited %d hour%s ago" % [h, "" if h == 1 else "s"]
+	if d < 86400 * 14:
+		var n := d / 86400
+		return "edited %d day%s ago" % [n, "" if n == 1 else "s"]
+	return "edited " + Time.get_date_string_from_unix_time(t)
 
 
-func _err_line() -> void:
-	_err_lbl = Label.new()
-	_err_lbl.add_theme_color_override("font_color", UITheme.ERR)
-	_err_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+# ---------------------------------------------------------------- Open... side sheet
+func _build_sheet() -> void:
+	_sheet = PanelContainer.new()
+	_sheet.name = "OpenSheet"
+	var st := _sb(PANEL, Color.TRANSPARENT, 0, 0, Vector4(32, 32, 32, 32))
+	st.border_color = ACCENT
+	st.border_width_left = 3
+	_sheet.add_theme_stylebox_override("panel", st)
+	_sheet.anchor_left = 1.0
+	_sheet.anchor_right = 1.0
+	_sheet.anchor_top = 0.0
+	_sheet.anchor_bottom = 1.0
+	_sheet.offset_left = 0
+	_sheet.offset_right = SHEET_W
+	_sheet.visible = false
+	add_child(_sheet)
+	var v := UITheme.col(24)
+	_sheet.add_child(v)
+	var head := UITheme.row(8)
+	var t := _lbl("Open", 30, 700)
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(t)
+	var folder := _link("Folder")
+	folder.tooltip_text = "Show your rooms folder in Explorer"
+	folder.pressed.connect(func(): OS.shell_show_in_file_manager(ProjectSettings.globalize_path(RoomDoc.rooms_dir())))
+	head.add_child(folder)
+	var close := _btn("Close", "", 48, 20)
+	close.custom_minimum_size.x = 112
+	close.pressed.connect(_hide_sheet)
+	head.add_child(close)
+	v.add_child(head)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(scroll)
+	_sheet_list = UITheme.col(8)
+	_sheet_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_sheet_list)
+	_sheet_empty = _lbl("Nothing saved yet. Make a New room or Open map to start.", 20, 400, TEXT2)
+	_sheet_empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(_sheet_empty)
+	_sheet_open = _btn("Open", "primary", 64, 22)
+	_sheet_open.pressed.connect(func():
+		if _sheet_pick != "":
+			_open_saved(_sheet_pick))
+	v.add_child(_sheet_open)
 
 
-## A raised bg-2 card, 16 px padding.
-func _card_panel(inner: Control) -> PanelContainer:
-	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", _box(BG2, LINE, 10))
+func _fill_sheet() -> void:
+	for c in _sheet_list.get_children():
+		c.queue_free()
+	var items := []
+	for r in _rooms:
+		var dir := RoomDoc.rooms_dir().path_join(r)
+		items.append({"dir": dir, "t": _room_edited(dir)})
+	items.sort_custom(func(a, b): return a.t > b.t)
+	var still_there := false
+	for it in items:
+		_sheet_list.add_child(_sheet_row(it.dir, it.t))
+		if it.dir == _sheet_pick:
+			still_there = true
+	if not still_there:
+		_sheet_pick = items[0].dir if not items.is_empty() else ""
+	_sheet_empty.visible = items.is_empty()
+	_sheet_open.disabled = _sheet_pick == ""
+	_mark_pick()
+
+
+func _sheet_row(dir: String, t: int) -> Button:
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(0, 80)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.focus_mode = Control.FOCUS_ALL
+	b.toggle_mode = true
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.tooltip_text = dir
+	b.set_meta("dir", dir)
+	b.add_theme_stylebox_override("normal", _sb(CARD, CARD, 3, 8))
+	b.add_theme_stylebox_override("hover", _sb(CARD_HOVER, CARD_HOVER, 3, 8))
+	b.add_theme_stylebox_override("pressed", _sb(SELECTED_BG, ACCENT, 3, 8))
+	b.add_theme_stylebox_override("hover_pressed", _sb(SELECTED_BG, ACCENT, 3, 8))
+	b.add_theme_stylebox_override("focus", _focus_ring())
 	var m := MarginContainer.new()
-	for k in ["left", "top", "right", "bottom"]:
-		m.add_theme_constant_override("margin_" + k, 16)
-	m.add_child(inner)
-	p.add_child(m)
-	return p
-
-
-## STATE A - first run: nothing loaded, no rooms. A centred welcome column.
-func _build_first_run() -> void:
-	_ml_layout = "step"
-	var col := _welcome_col()
-	_content.add_child(col)
-	col.add_child(_header_block("Welcome to T.U.R.F.", "Build your own places, then walk into them in your game."))
-	col.add_child(_step1_card())
-	# Steps 2 and 3 sit slightly dimmed until step 1 is done: order without blocking.
-	var start_row := UITheme.row(8)
-	start_row.add_child(_new_building_btn())
-	start_row.add_child(_open_area_btn())
-	start_row.add_child(_island_btn())
-	col.add_child(_onboard_card(2, "Create your first scene",
-			"Open the 3D editor to shape layouts, style exteriors & interiors, and drop props from your game. Open area edits a real block.",
-			start_row, true))
-	col.add_child(_onboard_card(3, "Build & install",
-			"When you're ready, build your scene and install it straight into your game.",
-			null, true))
-	_err_line()
-	col.add_child(_err_lbl)
-
-
-## Step 1 of the welcome column: the primary load action, with progress text + Stop while it runs.
-func _step1_card() -> Control:
-	var v := UITheme.col(10)
-	v.add_child(UITheme.label("STEP 1", "Overline"))
-	v.add_child(UITheme.label("Load your game assets", "Title"))
-	var body := Label.new()
-	body.text = "T.U.R.F. ships with nothing. It reads props and textures from your own installed game \u2014 nothing is uploaded, nothing in your game is modified."
-	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	body.add_theme_font_size_override("font_size", 13)
-	body.add_theme_color_override("font_color", TEXT2)
-	v.add_child(body)
-	var actions := UITheme.row(10)
-	_ml_btn = UITheme.button("Point at game directory", "Primary", "Choose the game folder that contains levels.rpf, then build your local prop library")
-	_ml_btn.pressed.connect(_ml_pressed)
-	actions.add_child(_ml_btn)
-	_ml_stop = UITheme.button("Stop", "Ghost", "Stop loading (you can pick it up again later)")
-	_ml_stop.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_ml_stop.pressed.connect(_stop_loading)
-	actions.add_child(_ml_stop)
-	v.add_child(actions)
-	_ml_status = Label.new()
-	_ml_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_ml_status.add_theme_font_size_override("font_size", 12)
-	_ml_status.add_theme_color_override("font_color", TEXT2)
-	_ml_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	v.add_child(_ml_status)
-	var progress_row := UITheme.row(12)
-	_ml_progress = ProgressBar.new()
-	_ml_progress.min_value = 0
-	_ml_progress.max_value = 100
-	_ml_progress.custom_minimum_size.y = 18
-	_ml_progress.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_ml_progress.show_percentage = false
-	_ml_progress.add_theme_stylebox_override("background", UITheme.bevel(BG0, false, Vector4(0, 0, 0, 0), 1, LINE2))
-	_ml_progress.add_theme_stylebox_override("fill", UITheme.bevel(ACCENT, true, Vector4(0, 0, 0, 0), 0, ACCENT))
-	progress_row.add_child(_ml_progress)
-	_ml_percent = Label.new()
-	_ml_percent.custom_minimum_size.x = 48
-	_ml_percent.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_ml_percent.add_theme_font_size_override("font_size", 12)
-	_ml_percent.add_theme_color_override("font_color", TEXT)
-	progress_row.add_child(_ml_percent)
-	v.add_child(progress_row)
-	return _card_panel(v)
-
-
-## A numbered onboarding step card. dim = a step still ahead of the user.
-func _onboard_card(num: int, title_txt: String, body_txt: String, action: Control, dim: bool) -> Control:
-	var v := UITheme.col(10)
-	v.add_child(UITheme.label("STEP %d" % num, "Overline"))
-	var t := UITheme.label(title_txt, "Title")
-	if dim:
-		t.add_theme_color_override("font_color", TEXT2)
-	v.add_child(t)
-	var body := Label.new()
-	body.text = body_txt
-	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	body.add_theme_font_size_override("font_size", 13)
-	body.add_theme_color_override("font_color", TEXT3 if dim else TEXT2)
-	v.add_child(body)
-	if action != null:
-		v.add_child(action)
-	return _card_panel(v)
-
-
-func _new_building_btn() -> Button:
-	var b := UITheme.button("New scene", "", "Create a new 3D scene and open it in the editor")
-	b.custom_minimum_size.y = 32
-	b.pressed.connect(_quick_new_building)
+	m.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for k in ["left", "right"]:
+		m.add_theme_constant_override("margin_" + k, 20)
+	var v := UITheme.col(4)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var nm := _lbl(dir.get_file(), 22, 700)
+	nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	v.add_child(nm)
+	v.add_child(_lbl("%s · %s" % [_room_kind(dir), _ago(t)], 18, 400, TEXT2))
+	m.add_child(v)
+	b.add_child(m)
+	b.pressed.connect(func():
+		_sheet_pick = dir
+		_mark_pick())
+	b.gui_input.connect(func(ev):
+		if ev is InputEventMouseButton and ev.pressed:
+			if ev.button_index == MOUSE_BUTTON_LEFT and ev.double_click:
+				_open_saved(dir)
+			elif ev.button_index == MOUSE_BUTTON_RIGHT:
+				_row_menu(dir, b.get_screen_transform() * ev.position))
 	return b
 
 
-func _open_area_btn() -> Button:
-	var b := UITheme.button("Open area", "", "Pick any spot on the Leonida map and load everything there to edit")
-	b.custom_minimum_size.y = 32
-	b.pressed.connect(_open_area)
-	return b
+func _mark_pick() -> void:
+	for c in _sheet_list.get_children():
+		if c is Button and c.has_meta("dir"):
+			(c as Button).set_pressed_no_signal(str(c.get_meta("dir")) == _sheet_pick)
+	_sheet_open.disabled = _sheet_pick == ""
 
 
-func _island_btn() -> Button:
-	var b := UITheme.button("Island map", "", "Open the whole island as a 3D map and fly it")
-	b.custom_minimum_size.y = 32
-	b.pressed.connect(_open_island)
-	return b
+func _show_sheet() -> void:
+	_fill_sheet()
+	_sheet.visible = true
+	if _sheet_tw:
+		_sheet_tw.kill()
+	_sheet_tw = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_sheet_tw.tween_property(_sheet, "offset_left", -SHEET_W, 0.22)
+	_sheet_tw.parallel().tween_property(_sheet, "offset_right", 0.0, 0.22)
+	_sheet_open.grab_focus.call_deferred()
 
 
-var _area_win: AreaOpen
-var _island_win: Window
+func _hide_sheet() -> void:
+	if not _sheet.visible:
+		return
+	if _sheet_tw:
+		_sheet_tw.kill()
+	_sheet_tw = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	_sheet_tw.tween_property(_sheet, "offset_left", 0.0, 0.18)
+	_sheet_tw.parallel().tween_property(_sheet, "offset_right", SHEET_W, 0.18)
+	_sheet_tw.tween_callback(func(): _sheet.visible = false)
 
 
+func _open_saved(dir: String) -> void:
+	_hide_sheet()
+	open_room.emit(dir)
+
+
+func _row_menu(dir: String, at: Vector2) -> void:
+	var pm := PopupMenu.new()
+	pm.add_theme_font_size_override("font_size", 20)
+	add_child(pm)
+	pm.add_item("Open", 0)
+	pm.add_item("Rename…", 1)
+	pm.add_item("Duplicate", 2)
+	pm.add_item("Show in Explorer", 3)
+	pm.add_separator()
+	pm.add_item("Delete…", 4)
+	pm.id_pressed.connect(_row_action.bind(dir))
+	pm.popup_hide.connect(func(): pm.queue_free.call_deferred())
+	pm.position = Vector2i(at) + get_window().position
+	pm.popup()
+
+
+func _row_action(id: int, dir: String) -> void:
+	match id:
+		0:
+			_open_saved(dir)
+		1:
+			_rename(dir)
+		2:
+			_duplicate(dir)
+		3:
+			OS.shell_show_in_file_manager(ProjectSettings.globalize_path(dir))
+		4:
+			_delete(dir)
+
+
+# ---------------------------------------------------------------- New room popup
+func _build_name_popup() -> void:
+	_name_layer = Control.new()
+	_name_layer.name = "NameRoom"
+	_name_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_name_layer.visible = false
+	add_child(_name_layer)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.78)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.gui_input.connect(func(ev):
+		if ev is InputEventMouseButton and ev.pressed:
+			_name_layer.visible = false)
+	_name_layer.add_child(dim)
+	var cc := CenterContainer.new()
+	cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_name_layer.add_child(cc)
+	var p := PanelContainer.new()
+	p.custom_minimum_size.x = 640
+	p.add_theme_stylebox_override("panel", _sb(PANEL, LINE, 2, 10, Vector4(32, 32, 32, 32)))
+	cc.add_child(p)
+	var v := UITheme.col(20)
+	p.add_child(v)
+	v.add_child(_lbl("Name your room", 30, 700))
+	_name_edit = LineEdit.new()
+	_name_edit.custom_minimum_size.y = 64
+	_name_edit.add_theme_font_override("font", UITheme.font(400))
+	_name_edit.add_theme_font_size_override("font_size", 28)
+	_name_edit.add_theme_color_override("font_color", TEXT)
+	_name_edit.add_theme_stylebox_override("normal", _sb(BG, LINE, 2, 8))
+	_name_edit.add_theme_stylebox_override("focus", _sb(BG, FOCUS, 3, 8))
+	_name_edit.text_submitted.connect(func(_t): _create_room())
+	v.add_child(_name_edit)
+	v.add_child(_lbl("You can change its shape and size inside the editor.", 20, 400, TEXT2))
+	_name_err = _lbl("", 18, 400, DANGER_TEXT)
+	_name_err.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(_name_err)
+	var row := UITheme.row(12)
+	row.alignment = BoxContainer.ALIGNMENT_END
+	var cancel := _btn("Cancel")
+	cancel.custom_minimum_size.x = 140
+	cancel.pressed.connect(func(): _name_layer.visible = false)
+	row.add_child(cancel)
+	var ok := _btn("Create room", "primary")
+	ok.custom_minimum_size.x = 200
+	ok.pressed.connect(_create_room)
+	row.add_child(ok)
+	v.add_child(row)
+
+
+func _ask_new_room() -> void:
+	_err_lbl.text = ""
+	var k := 1
+	while DirAccess.dir_exists_absolute(RoomDoc.rooms_dir().path_join(slug_of("Room %d" % k))):
+		k += 1
+	_name_edit.text = "Room %d" % k
+	_name_err.text = ""
+	_name_layer.visible = true
+	_name_edit.grab_focus()
+	_name_edit.select_all()
+
+
+func _create_room() -> void:
+	var slug := slug_of(_name_edit.text)
+	if slug == "":
+		_name_err.text = "Type a name first."
+		return
+	var work := RoomDoc.rooms_dir().path_join(slug)
+	if DirAccess.dir_exists_absolute(work):
+		_name_err.text = "There is already a room called %s." % slug
+		return
+	var err := RoomCreator.create_blank(work, slug.replace("-", "_"), 4.0)
+	if err != "":
+		_name_err.text = err
+		return
+	_name_layer.visible = false
+	refresh_rooms()
+	open_room.emit(work)
+
+
+func _unhandled_key_input(ev: InputEvent) -> void:
+	if not is_visible_in_tree() or not (ev is InputEventKey and ev.pressed and ev.keycode == KEY_ESCAPE):
+		return
+	if _name_layer.visible:
+		_name_layer.visible = false
+		get_viewport().set_input_as_handled()
+	elif _sheet.visible:
+		_hide_sheet()
+		get_viewport().set_input_as_handled()
+
+
+# ---------------------------------------------------------------- map windows
 func _open_area() -> void:
 	## One map window: a second click brings the open one forward instead of starting a second index build.
 	if is_instance_valid(_area_win) and not _area_win.is_queued_for_deletion():
@@ -362,7 +616,7 @@ func _open_area() -> void:
 
 
 func _open_island() -> void:
-	## One island window, same rule as the area picker: a second click brings it forward.
+	## The whole island in 3D (also reached from the map picker's overview button).
 	if is_instance_valid(_island_win) and not _island_win.is_queued_for_deletion():
 		_island_win.show()
 		_island_win.grab_focus()
@@ -372,446 +626,6 @@ func _open_island() -> void:
 	add_child(w)
 
 
-## STATE B - assets loaded, no rooms yet: step 1 collapses to a checked row, the
-## existing New building card becomes the hero, step 3 stays as a quiet line.
-func _build_first_building() -> void:
-	_ml_layout = "compact"
-	var col := _welcome_col()
-	_content.add_child(col)
-	col.add_child(_header_block(Brand.NAME, TAGLINE))
-	col.add_child(_assets_status_row())
-	var hero := UITheme.label("Create your first scene", "Title")
-	hero.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hero.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	col.add_child(hero)
-	_flow = HFlowContainer.new()
-	_flow.add_theme_constant_override("h_separation", 16)
-	_flow.add_theme_constant_override("v_separation", 16)
-	_flow.add_child(_new_card())
-	_flow.add_child(_area_card())
-	_flow.add_child(_island_card())
-	var cc := CenterContainer.new()
-	cc.add_child(_flow)
-	col.add_child(cc)
-	col.add_child(_export_hint())
-	_err_line()
-	col.add_child(_err_lbl)
-
-
-## STATE C - one or more rooms: the same centred column as B, with the scene grid.
-func _build_rooms_grid() -> void:
-	_ml_layout = "compact"
-	var col := _welcome_col()
-	_content.add_child(col)
-	col.add_child(_header_block(Brand.NAME, TAGLINE))
-	col.add_child(_assets_status_row())
-
-	# "YOUR SCENES · n" on the left, the Open folder pill on the right edge of the column.
-	var gap := Control.new()
-	gap.custom_minimum_size.y = 8
-	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(gap)
-	var lh := UITheme.row(8)
-	var lt := UITheme.label("YOUR SCENES", "Overline")
-	lt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	lh.add_child(lt)
-	_count_lbl = UITheme.label("· %d" % _rooms.size(), "Overline")
-	_count_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	lh.add_child(_count_lbl)
-	var sp := Control.new()
-	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lh.add_child(sp)
-	var browse_btn := UITheme.button("Open folder…", "Small", "Open your rooms folder in Explorer — copy or back up your rooms here", "folder")
-	browse_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	browse_btn.pressed.connect(func(): OS.shell_show_in_file_manager(ProjectSettings.globalize_path(RoomDoc.rooms_dir())))
-	lh.add_child(browse_btn)
-	col.add_child(lh)
-
-	# responsive grid: as many 320 px cards per row as the column fits, each row centred
-	# (a lone pair sits centred under the header instead of hugging the left edge).
-	_flow = HFlowContainer.new()
-	_flow.add_theme_constant_override("h_separation", 16)
-	_flow.add_theme_constant_override("v_separation", 16)
-	_flow.alignment = FlowContainer.ALIGNMENT_CENTER
-	_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col.add_child(_flow)
-	_flow.add_child(_new_card())
-	_flow.add_child(_area_card())
-	_flow.add_child(_island_card())
-	for r in _rooms:
-		_flow.add_child(_room_card(RoomDoc.rooms_dir().path_join(r)))
-
-	col.add_child(_export_hint())
-	_err_line()
-	col.add_child(_err_lbl)
-
-
-## A square raised gadget box (Workbench look): `border` is the 1 px outline colour; a transparent
-## fill gives a plain outline (focus ring).
-static func _box(bg: Color, border: Color, _radius := 0, bw := 1) -> StyleBox:
-	if bg.a <= 0.0:
-		return UITheme.frame(Color(0, 0, 0, 0), border, Vector4(0, 0, 0, 0))
-	return UITheme.bevel(Color(bg, 1.0) if bg.a > 0.5 else bg, true, Vector4(0, 0, 0, 0), bw, border if border.a > 0.0 else UITheme.OUTLINE)
-
-
-func _card_shell(tip: String) -> Button:
-	var b := Button.new()
-	b.custom_minimum_size = Vector2(CARD_W, THUMB_H + 90)
-	b.focus_mode = Control.FOCUS_ALL
-	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	b.tooltip_text = tip
-	b.add_theme_stylebox_override("normal", _box(BG2, UITheme.OUTLINE))
-	b.add_theme_stylebox_override("hover", _box(Color("2c303b"), UITheme.ACCENT_HOVER))
-	b.add_theme_stylebox_override("pressed", UITheme.bevel(BG3, false, Vector4(0, 0, 0, 0), 1, ACCENT))
-	b.add_theme_stylebox_override("focus", _box(Color.TRANSPARENT, ACCENT, 0, 1))
-	return b
-
-
-func _new_card() -> Control:
-	var b := _card_shell("Create a new 3D scene and open it in the editor")
-	b.add_theme_stylebox_override("normal", UITheme.bevel(BG2, true, Vector4(0, 0, 0, 0), 1, Color(ACCENT, 0.7)))
-	b.add_theme_stylebox_override("hover", UITheme.bevel(Color("2c303b"), true, Vector4(0, 0, 0, 0), 1, ACCENT))
-	var cc := CenterContainer.new()
-	cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	cc.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var v := UITheme.col(6)
-	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var plus := Label.new()
-	plus.text = "+"
-	plus.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	plus.add_theme_font_size_override("font_size", 40)
-	plus.add_theme_color_override("font_color", ACCENT)
-	v.add_child(plus)
-	var l := Label.new()
-	l.text = "New scene"
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.add_theme_font_size_override("font_size", 16)
-	l.add_theme_color_override("font_color", TEXT)
-	v.add_child(l)
-	var d := Label.new()
-	d.text = "Click to start building"
-	d.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	d.add_theme_font_size_override("font_size", 12)
-	d.add_theme_color_override("font_color", TEXT2)
-	v.add_child(d)
-	cc.add_child(v)
-	b.add_child(cc)
-	b.pressed.connect(_quick_new_building)
-	return b
-
-
-func _area_card() -> Control:
-	var b := _card_shell("Open a real city block and edit one original placement")
-	var cc := CenterContainer.new()
-	cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	cc.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var v := UITheme.col(6)
-	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var l := Label.new()
-	l.text = "Open area"
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.add_theme_font_size_override("font_size", 16)
-	l.add_theme_color_override("font_color", TEXT)
-	v.add_child(l)
-	var d := Label.new()
-	d.text = "Load any spot on the map"
-	d.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	d.add_theme_font_size_override("font_size", 12)
-	d.add_theme_color_override("font_color", TEXT2)
-	v.add_child(d)
-	cc.add_child(v)
-	b.add_child(cc)
-	b.pressed.connect(_open_area)
-	return b
-
-
-func _island_card() -> Control:
-	var b := _card_shell("Fly the whole baked island in 3D — zoom in and the detail streams in")
-	var cc := CenterContainer.new()
-	cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	cc.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var v := UITheme.col(6)
-	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var l := Label.new()
-	l.text = "Island map"
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.add_theme_font_size_override("font_size", 16)
-	l.add_theme_color_override("font_color", TEXT)
-	v.add_child(l)
-	var d := Label.new()
-	d.text = "The whole island, in 3D"
-	d.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	d.add_theme_font_size_override("font_size", 12)
-	d.add_theme_color_override("font_color", TEXT2)
-	v.add_child(d)
-	cc.add_child(v)
-	b.add_child(cc)
-	b.pressed.connect(_open_island)
-	return b
-
-
-func _room_info(dir: String) -> Dictionary:
-	var it = RoomDoc.read_json(dir.path_join("interior.json"), {})
-	var src = RoomDoc.read_json(dir.path_join("source.json"), {})
-	var lay = RoomDoc.read_json(dir.path_join("layout.json"), {})
-	if typeof(it) != TYPE_DICTIONARY:
-		it = {}
-	if typeof(src) != TYPE_DICTIONARY:
-		src = {}
-	var kind := str(it.get("kind", src.get("kind", "")))
-	var edits: Dictionary = lay.get("edits", {}) if typeof(lay) == TYPE_DICTIONARY else {}
-	var slots: Array = it.get("slots", [])
-	var props := 0
-	for s in slots:
-		var e: Dictionary = edits.get(str(int(s.get("slot", 0))), {})
-		var m := str(e.get("model", s.get("model", "")))
-		if not e.get("hidden", false) and not _probe.is_locked_model(str(s.get("model", ""))) and m != "":
-			props += 1
-	var size := ""
-	var sz = src.get("size")
-	if typeof(sz) == TYPE_ARRAY and sz.size() >= 2:
-		if float(sz[0]) > 0.01 and float(sz[1]) > 0.01:
-			size = "%s×%s m" % [_fmt(sz[0]), _fmt(sz[1])]
-		else:
-			size = "Blank"
-	var placed := true
-	if kind == "building":
-		var a: Dictionary = src.get("anchor", {})
-		placed = a.has("origin") and not a.get("placeholder", false)
-	var out := dir.path_join("spawns.json")
-	if kind == "":
-		out = dir.path_join("mod").path_join(str(src.get("archive", "-")).replace("\\", "/"))
-	var built := FileAccess.file_exists(out)
-	if built and FileAccess.file_exists(dir.path_join("layout.json")):
-		built = FileAccess.get_modified_time(out) >= FileAccess.get_modified_time(dir.path_join("layout.json"))
-	return {"kind": kind, "it": it, "edits": edits, "props": props, "size": size, "placed": placed, "built": built,
-			"door": src.get("doorway", {}).get("door_slot") if typeof(src.get("doorway")) == TYPE_DICTIONARY else null}
-
-
-func _room_card(dir: String) -> Control:
-	var info := _room_info(dir)
-	var kind: String = info.kind
-	var tag := "Building" if kind == "building" else ("Sky room" if kind == "sky" else ("Open area" if kind == "area" else "Game interior (advanced)"))
-	var b := _card_shell("Open %s\n%s" % [dir.get_file(), dir])
-	b.pressed.connect(func(): open_room.emit(dir))
-	b.gui_input.connect(func(ev):
-		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_RIGHT:
-			_card_menu(dir, b.get_screen_transform() * ev.position))
-	var v := UITheme.col(0)
-	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	b.add_child(v)
-	# thumbnail: a saved picture of the room, else its plan drawn from interior.json
-	var thumb: Control
-	var pv := preview_path(dir)
-	if FileAccess.file_exists(pv):
-		var img := Image.load_from_file(pv)
-		var tr := TextureRect.new()
-		tr.texture = ImageTexture.create_from_image(img) if img else null
-		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-		tr.clip_contents = true
-		thumb = tr
-	else:
-		var pt := PlanThumb.new()
-		pt.it = info.it
-		pt.edits = info.edits
-		pt.probe = _probe
-		pt.door = info.door
-		thumb = pt
-	thumb.custom_minimum_size = Vector2(CARD_W - 6, THUMB_H)
-	thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var tm := MarginContainer.new()
-	tm.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# The picture sits inside the card's bevel, in its own black frame (square corners).
-	for k in ["left", "top", "right"]:
-		tm.add_theme_constant_override("margin_" + k, 3)
-	var tframe := PanelContainer.new()
-	tframe.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tframe.add_theme_stylebox_override("panel", UITheme.frame(UITheme.BG0, UITheme.OUTLINE, Vector4(1, 1, 1, 1)))
-	tframe.add_child(thumb)
-	tm.add_child(tframe)
-	v.add_child(tm)
-	var body := MarginContainer.new()
-	body.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	for k in ["left", "right"]:
-		body.add_theme_constant_override("margin_" + k, 12)
-	body.add_theme_constant_override("margin_top", 10)
-	body.add_theme_constant_override("margin_bottom", 10)
-	var bv := UITheme.col(3)
-	bv.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var top := UITheme.row(6)
-	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var nm := Label.new()
-	nm.text = dir.get_file()
-	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	nm.add_theme_font_size_override("font_size", 14)
-	nm.add_theme_color_override("font_color", TEXT)
-	top.add_child(nm)
-	var more := MenuButton.new()
-	more.text = "⋯"
-	more.flat = true
-	more.focus_mode = Control.FOCUS_NONE
-	more.tooltip_text = "Rename, duplicate, delete"
-	more.add_theme_color_override("font_color", TEXT2)
-	more.custom_minimum_size = Vector2(26, 20)
-	var pm := more.get_popup()
-	_fill_menu(pm, dir)
-	top.add_child(more)
-	bv.add_child(top)
-	var meta := Label.new()
-	var parts := []
-	if info.size == "Blank":
-		parts.append("Blank · draw a footprint")
-	elif info.size != "":
-		parts.append("%s %s" % [info.size, tag.to_lower() if kind != "" else tag])
-	else:
-		parts.append(tag)
-	parts.append("%d prop%s" % [info.props, "" if info.props == 1 else "s"])
-	meta.text = " · ".join(parts)
-	meta.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	meta.add_theme_font_size_override("font_size", 12)
-	meta.add_theme_color_override("font_color", TEXT2)
-	bv.add_child(meta)
-	var pills := UITheme.row(6)
-	pills.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if kind == "building":
-		pills.add_child(_pill("Placed" if info.placed else "Not placed", UITheme.OK if info.placed else Color("ffb84d")))
-	pills.add_child(_pill("Built" if info.built else "Not built", Color("5fd38a") if info.built else UITheme.TEXT2))
-	bv.add_child(pills)
-	body.add_child(bv)
-	v.add_child(body)
-	return b
-
-
-static func _pill(t: String, c: Color) -> Label:
-	var l := Label.new()
-	l.text = t
-	l.add_theme_font_size_override("font_size", 11)
-	l.add_theme_color_override("font_color", c)
-	var s := UITheme.frame(UITheme.BG3, UITheme.BORDER2, Vector4(7, 1, 7, 1))
-	l.add_theme_stylebox_override("normal", s)
-	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return l
-
-
-func _fill_menu(pm: PopupMenu, dir: String) -> void:
-	pm.clear()
-	pm.add_item("Open", 0)
-	pm.add_item("Rename…", 1)
-	pm.add_item("Duplicate", 2)
-	pm.add_item("Show in Explorer", 3)
-	pm.add_separator()
-	pm.add_item("Delete…", 4)
-	pm.id_pressed.connect(_menu_action.bind(dir))
-
-
-func _menu_action(id: int, dir: String) -> void:
-	match id:
-		0:
-			open_room.emit(dir)
-		1:
-			_rename(dir)
-		2:
-			_duplicate(dir)
-		3:
-			OS.shell_show_in_file_manager(ProjectSettings.globalize_path(dir))
-		4:
-			_delete(dir)
-
-
-func _card_menu(dir: String, at: Vector2) -> void:
-	var pm := PopupMenu.new()
-	add_child(pm)
-	_fill_menu(pm, dir)
-	pm.popup_hide.connect(func(): pm.queue_free.call_deferred())
-	pm.position = Vector2i(at) + get_window().position
-	pm.popup()
-
-
-# ---------------------------------------------------------------- the plan thumbnail
-class PlanThumb extends Control:
-	var it: Dictionary
-	var edits: Dictionary
-	var probe: RoomDoc
-	var door = null
-
-	func _draw() -> void:
-		var r := Rect2(Vector2.ZERO, size)
-		draw_rect(r, Color("14161c"))
-		# a faint grid
-		for x in range(0, int(size.x), 16):
-			draw_line(Vector2(x, 0), Vector2(x, size.y), Color(1, 1, 1, 0.025))
-		for y in range(0, int(size.y), 16):
-			draw_line(Vector2(0, y), Vector2(size.x, y), Color(1, 1, 1, 0.025))
-		var slots: Array = it.get("slots", [])
-		var rooms: Array = it.get("rooms", [])
-		var lo := Vector2(INF, INF)
-		var hi := Vector2(-INF, -INF)
-		var pts := []
-		for s in slots:
-			var e: Dictionary = edits.get(str(int(s.get("slot", 0))), {})
-			if e.get("hidden", false):
-				continue
-			var p: Array = e.get("position", s.get("position", [0, 0, 0]))
-			var v := Vector2(float(p[0]), -float(p[1]))
-			var m := str(s.get("model", ""))
-			pts.append([v, m, int(s.get("slot", 0))])
-			lo = lo.min(v)
-			hi = hi.max(v)
-		var first := 1 if rooms.size() > 1 else 0
-		var rb := []
-		for k in range(first, rooms.size()):
-			var b: Array = rooms[k].get("bbox", [])
-			if b.size() == 2:
-				var a := Vector2(float(b[0][0]), -float(b[1][1]))
-				var c := Vector2(float(b[1][0]), -float(b[0][1]))
-				rb.append(Rect2(a, c - a))
-				lo = lo.min(a)
-				hi = hi.max(c)
-		if pts.is_empty() and rb.is_empty():
-			return
-		var span := (hi - lo).max(Vector2(1, 1))
-		var pad := 16.0
-		var sc := minf((size.x - pad * 2) / span.x, (size.y - pad * 2) / span.y)
-		var off := (size - span * sc) / 2.0 - lo * sc
-		for b in rb:
-			var rr := Rect2(b.position * sc + off, b.size * sc)
-			draw_rect(rr, Color("191c22"))
-			draw_rect(rr, Color("343a46"), false, 2.0)
-		for q in pts:
-			var v: Vector2 = q[0] * sc + off
-			var m: String = q[1]
-			if m.begins_with("bld_wall") or m.begins_with("bld_corner") or m.begins_with("kit_bld_wall") or m.begins_with("kit_bld_w") or m.begins_with("kit_bld_corner") or m.begins_with("kit_bld_joint"):
-				draw_rect(Rect2(v - Vector2(2.5, 2.5), Vector2(5, 5)), Color("2a2f3a"))
-			elif m.begins_with("bld_") or m.begins_with("kit_bld_") or probe.is_locked_model(m):
-				continue
-			elif door != null and q[2] == int(door):
-				draw_circle(v, 3.5, Color("ff3ea5"))
-			else:
-				draw_circle(v, 2.2, Color(0.85, 0.87, 0.92, 0.55))
-
-
-# ---------------------------------------------------------------- quick new building
-func _quick_new_building() -> void:
-	_err_lbl.text = ""
-	var k := 1
-	var nm := "building-%d" % k
-	while DirAccess.dir_exists_absolute(RoomDoc.rooms_dir().path_join(nm)):
-		k += 1
-		nm = "building-%d" % k
-	var work := RoomDoc.rooms_dir().path_join(nm)
-	var err := RoomCreator.create_blank(work, nm.replace("-", "_"), 4.0)
-	if err != "":
-		_err_lbl.text = err
-		return
-	refresh_rooms()
-	EditorUI.pending_mode = "shape"
-	open_room.emit(work)
-
-
 static func slug_of(raw: String) -> String:
 	return RegEx.create_from_string("[^a-z0-9_-]+").sub(raw.strip_edges().to_lower(), "-", true).trim_prefix("-").trim_suffix("-")
 
@@ -819,14 +633,16 @@ static func slug_of(raw: String) -> String:
 # ---------------------------------------------------------------- rename / duplicate / delete
 func _build_ask_dialog() -> void:
 	_ask_dlg = ConfirmationDialog.new()
-	_ask_dlg.min_size = Vector2i(420, 0)
-	_ask_dlg.max_size = Vector2i(560, 480)
-	var v := UITheme.col(8)
-	_ask_lbl = Label.new()
+	_ask_dlg.min_size = Vector2i(560, 0)
+	_ask_dlg.add_theme_font_size_override("font_size", 20)
+	var v := UITheme.col(12)
+	_ask_lbl = _lbl("", 20)
 	_ask_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_ask_lbl.custom_minimum_size.x = 380
+	_ask_lbl.custom_minimum_size.x = 520
 	v.add_child(_ask_lbl)
 	_ask_edit = LineEdit.new()
+	_ask_edit.custom_minimum_size.y = 48
+	_ask_edit.add_theme_font_size_override("font_size", 22)
 	_ask_edit.text_submitted.connect(func(_t): _ask_dlg.hide(); _ask_done())
 	v.add_child(_ask_edit)
 	_ask_dlg.add_child(v)
@@ -849,14 +665,14 @@ func _ask(title: String, prompt: String, text: Variant, ok: String, cb: Callable
 	_ask_dlg.ok_button_text = ok
 	_ask_cb = cb
 	_ask_dlg.reset_size()
-	_ask_dlg.popup_centered(Vector2i(420, 0))
+	_ask_dlg.popup_centered(Vector2i(560, 0))
 	if text != null:
 		_ask_edit.grab_focus()
 		_ask_edit.select_all()
 
 
 func _rename(dir: String) -> void:
-	_ask("Rename room", "New folder name (letters, digits, - and _):", dir.get_file(), "Rename", func(t: String):
+	_ask("Rename", "New folder name (letters, digits, - and _):", dir.get_file(), "Rename", func(t: String):
 		var slug := slug_of(t)
 		if slug == "" or slug == dir.get_file():
 			return
@@ -866,6 +682,8 @@ func _rename(dir: String) -> void:
 			return
 		var e := DirAccess.rename_absolute(dir, to)
 		_err_lbl.text = "" if e == OK else "Could not rename %s (%s). Is it open somewhere?" % [dir.get_file(), error_string(e)]
+		if e == OK and _sheet_pick == dir:
+			_sheet_pick = to
 		refresh_rooms())
 
 
@@ -921,7 +739,7 @@ static func _copy_tree(from: String, to: String) -> void:
 
 
 func _delete(dir: String) -> void:
-	_ask("Delete room", "Move [%s] to the Recycle Bin? You can restore it from there." % dir.get_file(), null, "Move to Recycle Bin", func(_t):
+	_ask("Delete", "Move [%s] to the Recycle Bin? You can restore it from there." % dir.get_file(), null, "Move to Recycle Bin", func(_t):
 		# unlink the shared folders first, so the bin never takes (or empties) what they point to
 		for nm in links_in(dir):
 			OS.execute("cmd", ["/c", "rmdir", ProjectSettings.globalize_path(dir.path_join(nm)).replace("/", "\\")])
@@ -933,111 +751,66 @@ func _delete(dir: String) -> void:
 		refresh_rooms())
 
 
-static func _field_lbl(t: String) -> Label:
-	var l := Label.new()
-	l.text = t
-	l.add_theme_color_override("font_color", TEXT2)
-	return l
+# ---------------------------------------------------------------- game folder + prop loading
+func _process(dt: float) -> void:
+	var ld := PropLoader.current()
+	var ld_busy := ld != null and ld.busy()
+	if ld_busy or _ld_was_busy:
+		_ml_poll += dt
+		_ml_tick += dt
+		if _ml_poll >= 0.5 or (_ld_was_busy and not ld_busy):
+			_ml_poll = 0.0
+			if _ld_was_busy and not ld_busy:
+				game_library_changed.emit()
+			_ld_was_busy = ld_busy
+			_ml_refresh()
+			if ld and not ld.error.is_empty():
+				_err_lbl.text = ld.error
+	if _ml.busy():
+		_ml_poll += dt
+		_ml_tick += dt
+		if _ml_poll >= 0.5:
+			_ml_poll = 0.0
+			var before := _ml.step
+			_ml.poll()
+			if before == "extract" and _ml.step != "extract":
+				game_library_changed.emit()
+			_ml_refresh()
+			if not _ml.error.is_empty():
+				_err_lbl.text = _ml.error
 
 
-static func _fmt(v: Variant) -> String:
-	var f := snappedf(float(v), 0.01)
-	return str(int(f)) if is_equal_approx(f, roundf(f)) else str(f)
-
-
-static func _dim_spin(val: float, lo: float, hi: float, step: float) -> SpinBox:
-	var s := UITheme.spin(step, lo, hi)
-	s.allow_greater = false
-	s.allow_lesser = false
-	s.value = val
-	s.custom_minimum_size.x = 96
-	return s
-
-# ---------------------------------------------------------------- game models (load your own)
-## The compact assets status row shared by states B and C: green check + GAME ASSETS +
-## "6,116 models and 21,151 textures loaded" + a small pill "Reload" (Stop while loading).
-func _assets_status_row() -> Control:
-	var row := UITheme.row(10)
-	_ml_check = UITheme.icon_rect("check-circle", 16, OK_C)
-	row.add_child(_ml_check)
-	var ov := UITheme.label("GAME ASSETS", "Overline")
-	ov.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(ov)
-	_ml_status = Label.new()
-	_ml_status.add_theme_font_size_override("font_size", 12)
-	_ml_status.add_theme_color_override("font_color", TEXT2)
-	_ml_status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(_ml_status)
-	_ml_stop = UITheme.button("Stop", "Ghost", "Stop loading (you can pick it up again later)")
-	_ml_stop.visible = false
-	_ml_stop.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_ml_stop.pressed.connect(_stop_loading)
-	row.add_child(_ml_stop)
-	_ml_btn = UITheme.button("Reload", "Small", "Rebuild the prop library from your own game copy")
-	_ml_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_ml_btn.pressed.connect(_ml_pressed)
-	row.add_child(_ml_btn)
-	return row
-
-
-## The quiet EXPORT line under the cards (states B and C).
-func _export_hint() -> Control:
-	var q := UITheme.row(8)
-	var qn := UITheme.label("TIP", "Overline")
-	qn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	q.add_child(qn)
-	var qt := Label.new()
-	qt.text = "Build & install into your game straight from the editor whenever you're ready."
-	qt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	qt.add_theme_font_size_override("font_size", 12)
-	qt.add_theme_color_override("font_color", TEXT3)
-	qt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	qt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	q.add_child(qt)
-	return q
-
-
-## Texts for the asset-row layouts: the step-1 card (A) and the compact checked row
-## (B and C). Stop + progress replace the button while loading.
 func _ml_refresh() -> void:
 	if _ml_status == null or not is_instance_valid(_ml_status):
 		return
 	var ld := PropLoader.current()
 	var ld_busy := ld != null and ld.busy()
 	var busy := _ml.busy() or ld_busy
-	_ml_stop.visible = busy
-	_ml_btn.disabled = busy
 	var n := ModelLoad.loaded_count()
+	var game := ModelLoad.saved_game()
 	var pct := ld.progress() * 100.0 if ld_busy else _ml.progress_percent()
-	if _ml_progress and is_instance_valid(_ml_progress):
-		_ml_progress.visible = busy and (ld_busy or _ml.step != "coverage")
-		_ml_progress.value = pct
-	if _ml_percent and is_instance_valid(_ml_percent):
-		_ml_percent.visible = busy and (ld_busy or _ml.step != "coverage")
-		_ml_percent.text = "%d%%" % int(floor(pct))
-	if _ml_check and is_instance_valid(_ml_check):
-		_ml_check.visible = n > 0 and not busy
+	var show_bar := busy and (ld_busy or _ml.step != "coverage")
+	_ml_progress.get_parent().visible = show_bar
+	_ml_progress.value = pct
+	_ml_percent.text = "%d%%" % int(floor(pct))
+	_ml_stop.visible = busy
+	_ml_btn.visible = not busy and game != ""
+	_ml_change.visible = not busy
 	if busy:
-		_ml_btn.text = "Loading…"
 		_ml_status.text = _ml_busy_text()
-		_maybe_relayout()
 		return
-	if _ml_layout == "step":
-		_ml_btn.text = "Point at game directory"
-		if n > 0:
-			_ml_status.text = "%s models and %s textures loaded." % [_fmt_num(n), _fmt_num(ModelLoad.loaded_tex_count())]
-			_ml_status.visible = true
-		else:
-			_ml_status.visible = false
-	elif n > 0:
-		_ml_btn.text = "Load more props"
-		_ml_btn.disabled = false
-		_ml_status.text = "%s game props loaded, with previews. Load more groups any time." % _fmt_num(n)
+	if game == "":
+		_ml_status.text = "No game folder yet."
+		_ml_change.text = "Choose game folder"
+		return
+	_ml_change.text = "Change"
+	var shown := game if game.length() <= 48 else "…" + game.right(46)
+	if n > 0:
+		_ml_status.text = "Game folder: %s · %s props loaded" % [shown, _fmt_num(n)]
+		_ml_btn.text = "Load more"
 	else:
-		# scenes exist but the assets were never loaded (or were removed)
-		_ml_btn.text = "Load assets"
-		_ml_status.text = "not loaded yet — load them from your own copy of the game"
-	_maybe_relayout()
+		_ml_status.text = "Game folder: %s · no props loaded yet" % shown
+		_ml_btn.text = "Load props"
 
 
 func _ml_busy_text() -> String:
@@ -1046,18 +819,15 @@ func _ml_busy_text() -> String:
 		var el := ld.elapsed_seconds()
 		var eta := ld.eta_seconds()
 		var left := "" if eta < 0 else " · about %s left" % LoadChooser._time(eta)
-		var done := "%s of %s props, %s previews" % [_fmt_num(ld.extracted + ld.failed), _fmt_num(ld.total), _fmt_num(ld.rendered)] if ld.total > 0 else ""
-		return "%s%s %s · %02d:%02d%s. You can open or build scenes meanwhile." % [ld.stage_text(), ".".repeat(1 + int(_ml_tick * 2.0) % 3), done, el / 60, el % 60, left]
+		var done := " %s of %s props" % [_fmt_num(ld.extracted + ld.failed), _fmt_num(ld.total)] if ld.total > 0 else ""
+		return "%s%s%s · %02d:%02d%s" % [ld.stage_text(), ".".repeat(1 + int(_ml_tick * 2.0) % 3), done, el / 60, el % 60, left]
 	var secs := _ml.elapsed_seconds()
 	var elapsed := "%02d:%02d" % [secs / 60, secs % 60]
-	var dots := ".".repeat(1 + int(_ml_tick * 2.0) % 3)
 	if _ml.step == "coverage":
-		return "Starter models ready. You can build while the full game archive is indexed · %s elapsed" % elapsed
+		return "Starter props ready. Indexing the rest of the game · %s" % elapsed
 	if _ml.step == "index":
-		var scanned := "%s of %s resources" % [_fmt_num(_ml.index_done), _fmt_num(_ml.index_total)] if _ml.index_total > 0 else "reading the archive directory"
-		return "Step 1 of 2: Finding models%s %s · %s elapsed" % [dots, scanned, elapsed]
-	var models := "%s of %s models" % [_fmt_num(_ml.last_count), _fmt_num(_ml.total_count)] if _ml.total_count > 0 else "%s models extracted so far" % _fmt_num(_ml.last_count)
-	return "Step 2 of 2: Loading the starter library%s %s · %s elapsed" % [dots, models, elapsed]
+		return "Finding props in the game · %s" % elapsed
+	return "Loading the starter props · %s of %s · %s" % [_fmt_num(_ml.last_count), _fmt_num(_ml.total_count), elapsed]
 
 
 func _stop_loading() -> void:
@@ -1072,7 +842,12 @@ func _ml_pressed() -> void:
 	var g := ModelLoad.saved_game()
 	if g != "":
 		_open_chooser(g)
-		return
+	else:
+		_pick_game_folder()
+
+
+func _pick_game_folder() -> void:
+	_err_lbl.text = ""
 	if _game_dlg == null:
 		_game_dlg = FileDialog.new()
 		_game_dlg.file_mode = FileDialog.FILE_MODE_OPEN_DIR
@@ -1091,10 +866,11 @@ func _ml_game_picked(d: String) -> void:
 	var cf := ModelLoad.load_cfg()
 	cf.set_value("library", "game", d)
 	ModelLoad.save_cfg(cf)
+	_ml_refresh()
 	_open_chooser(d)
 
 
-## "What should T.U.R.F. load?", then the bulk load of what was picked.
+## "What should TURF load?", then the bulk load of what was picked.
 func _open_chooser(game_dir: String) -> void:
 	if _chooser == null:
 		_chooser = LoadChooser.new()
@@ -1115,4 +891,3 @@ static func _fmt_num(n: int) -> String:
 		out = "," + s.right(3) + out
 		s = s.left(s.length() - 3)
 	return s + out
-

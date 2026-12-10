@@ -2,7 +2,7 @@
 ##
 ##   godot --path . --position -6000,-6000 --resolution 1440x1040 --script res://tests/ui-strip-bare-check.gd -- --phase bare --room <scratch room copy> --out <dir>
 ##   ... --phase edit --room <scratch room copy> --out <dir>
-##   ... --phase map  --area <room dir whose circle to reopen> --out <dir>
+##   ... --phase map  --area=<room dir whose circle to reopen> --out <dir>
 ##
 ## bare: the room opens with only the 3D view + the Asset Browser button, the camera moves, the button
 ##       opens the Asset Browser in one click, nothing in the room folder changes, then Ctrl+Q quits.
@@ -18,14 +18,18 @@ var failed := 0
 
 
 func _initialize() -> void:
+	DisplayServer.window_set_position(Vector2i(-6000, -6000))
 	_run.call_deferred()
 
 
+## --name value, or --name=value (the = form keeps a room path away from main.gd's own room argument).
 func arg(name: String, def := "") -> String:
 	var a := OS.get_cmdline_user_args()
 	for i in a.size():
 		if a[i] == name and i + 1 < a.size():
 			return a[i + 1]
+		if a[i].begins_with(name + "="):
+			return a[i].substr(name.length() + 1)
 	return def
 
 
@@ -363,13 +367,22 @@ func phase_map() -> void:
 	var main := await start_main()
 	var home: HomeScreen = main._home
 	if not check(home != null and home.is_visible_in_tree() and main._editor == null, "app starts on the Home screen (map side)"):
+		if main._editor:
+			await wait_models(main._editor, 120.0)
 		return
 	await frames(10)
 	var btn: Button = null
 	var stack: Array = [home]
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
-		if n is Button and (n as Button).text == "Open area":
+		if n is Label and (n as Label).text in ["Open area", "Open map"]:
+			var up: Node = n.get_parent()   # the Open area card on a Home that has rooms: a Button around a Label
+			for k in 4:
+				if up is Button:
+					btn = up
+					break
+				up = up.get_parent() if up else null
+		if n is Button and (n as Button).text in ["Open area", "Open map"]:
 			btn = n
 		for c in n.get_children():
 			stack.append(c)
@@ -383,7 +396,7 @@ func phase_map() -> void:
 	var t0 := Time.get_ticks_msec()
 	while not picker._indexed and Time.get_ticks_msec() - t0 < 180000:
 		await create_timer(0.2).timeout
-	if not check(picker._indexed, "map index ready"):
+	if not check(picker._indexed, "map index ready (%s)" % picker._status.text):
 		return
 	picker._map.center = Vector2(float(center[0]), float(center[1]))
 	picker._set_radius(radius)
