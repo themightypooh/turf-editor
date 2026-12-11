@@ -408,7 +408,7 @@ func phase_map() -> void:
 	picker._open_btn.pressed.emit()
 	t0 = Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < 300000:
-		if main._editor != null and main._editor.is_visible_in_tree() and (not is_instance_valid(picker) or picker._stage == "done"):
+		if main._editor != null and main._editor.is_visible_in_tree() and get_root().find_children("*", "AreaLoad", true, false).is_empty():
 			break
 		await create_timer(0.25).timeout
 	var ui = main._editor

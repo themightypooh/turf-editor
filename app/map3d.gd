@@ -1,6 +1,11 @@
 ## Standalone 3D map. Attach under a Viewport without the editor.
 extends Node3D
 
+## A click without a drag: the game-space point (x east, y north, z height) under it.
+signal spot_clicked(game: Vector3)
+## A right click without a drag.
+signal spot_cleared
+
 const ROOT := "res://map3d"
 
 static var _root := ""
@@ -77,7 +82,7 @@ var _plan := false
 var _viewport_size := Vector2.ZERO
 var _origin := Vector2.ZERO   # game metres, north positive
 var _press_at := Vector2.ZERO
-const PINS_FILE := "user://map_pins.txt"
+var _selection: Decal
 var _default_heading := -23.0
 var _pitch := 0.68
 var _next_pitch := 0.68
@@ -403,12 +408,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.button_mask & (MOUSE_BUTTON_MASK_RIGHT | MOUSE_BUTTON_MASK_MIDDLE):
 			_next_center -= _plane_offset(event.relative, _next_zoom)
 	elif event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
-		# A click without a drag drops a pin and logs its view ray, so a spot
-		# seen on screen can be traced back to the placements under it.
+		# A click without a drag picks the spot under the cursor (left) or
+		# clears the pick (right); a drag turns or pans as above.
 		if event.pressed:
 			_press_at = event.position
 		elif event.position.distance_to(_press_at) < 4.0:
-			_drop_pin(event.position, event.button_index == MOUSE_BUTTON_LEFT)
+			if event.button_index == MOUSE_BUTTON_LEFT:
+				spot_clicked.emit(ground_at(event.position))
+			else:
+				spot_cleared.emit()
 	elif event is InputEventMouseButton and event.pressed:
 		if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			var factor := 1.2 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.2
@@ -418,31 +426,66 @@ func _unhandled_input(event: InputEvent) -> void:
 			_next_center += before - _plane_offset(cursor, _next_zoom)
 
 
-func _drop_pin(screen: Vector2, left: bool) -> void:
+## The game-space point (x east, y north, z height) of the terrain under a
+## screen position: the view ray is marched down to the streamed heights.
+func ground_at(screen: Vector2) -> Vector3:
 	var origin := _camera.project_ray_origin(screen)
 	var direction := _camera.project_ray_normal(screen)
-	var game := func(p: Vector3) -> Vector3: return Vector3(p.x + _origin.x, _origin.y - p.z, p.y)
-	var o: Vector3 = game.call(origin)
-	var d := Vector3(direction.x, -direction.z, direction.y)
-	var ground := o + d * (-o.z / d.z) if absf(d.z) > 0.0001 else o
-	var file := FileAccess.open(PINS_FILE, FileAccess.READ_WRITE if FileAccess.file_exists(PINS_FILE) else FileAccess.WRITE)
-	if file != null:
-		file.seek_end()
-		file.store_line("%s origin %.2f %.2f %.2f dir %.5f %.5f %.5f ground %.1f %.1f" % [
-			"L" if left else "R", o.x, o.y, o.z, d.x, d.y, d.z, ground.x, ground.y])
-	var pin := MeshInstance3D.new()
-	var shape := CylinderMesh.new()
-	shape.top_radius = 1.5
-	shape.bottom_radius = 0.2
-	shape.height = 60.0
-	var paint := StandardMaterial3D.new()
-	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	paint.albedo_color = Color(1, 0.1, 0.1) if left else Color(0.1, 0.4, 1)
-	shape.material = paint
-	pin.mesh = shape
-	add_child(pin)
-	var hit := origin + direction * (-origin.y / direction.y) if absf(direction.y) > 0.0001 else origin
-	pin.position = hit + Vector3.UP * 30.0
+	var hit := origin + direction * (-origin.y / direction.y) if direction.y < -0.0001 else origin
+	if island and _stream != null and direction.y < -0.0001:
+		# Step along the ray until it is under the ground, then bisect.
+		var top := -origin.y / direction.y
+		var bottom := (2000.0 - origin.y) / direction.y if origin.y > 2000.0 else 0.0
+		var step := maxf(2.0, (top - bottom) / 400.0)
+		var t := bottom
+		while t < top:
+			var p := origin + direction * t
+			if p.y <= _stream.ground_height(Vector2(p.x, p.z)):
+				var low := t - step
+				for i in 12:
+					var mid := (low + t) * 0.5
+					var q := origin + direction * mid
+					if q.y <= _stream.ground_height(Vector2(q.x, q.z)):
+						t = mid
+					else:
+						low = mid
+				hit = origin + direction * t
+				break
+			t += step
+	return Vector3(hit.x + _origin.x, _origin.y - hit.z, hit.y)
+
+
+## A ring on the ground (and roofs) around a picked spot, radius in metres.
+func show_selection(game: Vector3, radius: float) -> void:
+	if _selection == null:
+		_selection = Decal.new()
+		_selection.texture_albedo = _ring_texture()
+		_selection.upper_fade = 0.0
+		_selection.lower_fade = 0.0
+		# Ground and roofs only: no pink smear down tower walls.
+		_selection.normal_fade = 0.5
+		add_child(_selection)
+	_selection.size = Vector3(radius * 2.0, 1200.0, radius * 2.0)
+	_selection.position = Vector3(game.x - _origin.x, game.z, _origin.y - game.y)
+	_selection.visible = true
+
+
+func hide_selection() -> void:
+	if _selection != null:
+		_selection.visible = false
+
+
+static func _ring_texture() -> ImageTexture:
+	const SIDE := 256
+	var image := Image.create(SIDE, SIDE, false, Image.FORMAT_RGBA8)
+	var ring := UITheme.ACCENT
+	for y in SIDE:
+		for x in SIDE:
+			var r := Vector2(x + 0.5 - SIDE * 0.5, y + 0.5 - SIDE * 0.5).length() / (SIDE * 0.5)
+			var edge := clampf((1.0 - r) * SIDE * 0.5, 0.0, 1.0) * clampf((r - 0.94) * SIDE * 0.5, 0.0, 1.0)
+			var fill := 0.16 if r < 0.94 else 0.0
+			image.set_pixel(x, y, Color(ring.r, ring.g, ring.b, maxf(edge, fill)))
+	return ImageTexture.create_from_image(image)
 
 
 func _detail_fov(zoom: float) -> float:

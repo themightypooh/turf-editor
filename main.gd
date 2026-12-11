@@ -159,6 +159,7 @@ func _show_map() -> void:
 	if not is_instance_valid(_map_view):
 		_map_view = IslandMapView.new()
 		_map_view.back.connect(_show_home)
+		_map_view.open_area.connect(_open_room)
 		add_child(_map_view)
 
 
