@@ -17,6 +17,43 @@ static func webp(path: String) -> Image:
 	return image
 
 
+## Baked BC7 ground (".gbc7"): "TGB7", then side, mip levels and raw byte
+## count as u32 LE, then one zstd frame holding every mip level, largest
+## first, ready for the GPU (the exe cannot compress textures itself).
+static func bc7(path: String) -> Image:
+	var packed := FileAccess.get_file_as_bytes(path)
+	if packed.size() < 16 or packed.slice(0, 4).get_string_from_ascii() != "TGB7":
+		return null
+	var side := packed.decode_u32(4)
+	var raw_size := packed.decode_u32(12)
+	var raw := packed.slice(16).decompress(raw_size, FileAccess.COMPRESSION_ZSTD)
+	if raw.size() != raw_size:
+		return null
+	if raw_size != _bptc_size(side):
+		push_error("Ground %s: %d BC7 bytes are not a %d px mip chain." % [path, raw_size, side])
+		return null
+	var image := Image.create_from_data(side, side, true, Image.FORMAT_BPTC_RGBA, raw)
+	if image == null or image.is_empty():
+		# The baker writes mips down to 1x1; should this Godot stop its BPTC
+		# chain at one 4x4 block, drop the last two levels (one block each).
+		image = Image.create_from_data(side, side, true, Image.FORMAT_BPTC_RGBA, raw.slice(0, raw_size - 32))
+	return image if image != null and not image.is_empty() else null
+
+
+## Bytes of a square BPTC image with mipmaps as the baker writes it: every
+## level halves to 1x1, each padded to whole 4x4 blocks of 16 bytes.
+static func _bptc_size(side: int) -> int:
+	var total := 0
+	var s := side
+	while true:
+		var blocks := (s + 3) >> 2
+		total += blocks * blocks * 16
+		if s == 1:
+			break
+		s = s >> 1
+	return total
+
+
 static func terrain(heights: PackedFloat32Array, cols: int, rows: int, step: float, uv_padding := 0.0, compact := false) -> Array:
 	if heights.size() != cols * rows:
 		return []

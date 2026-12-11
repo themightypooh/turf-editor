@@ -13,7 +13,7 @@
 //! Payload colours are the real per-vertex colours (texture averages); the
 //! runtime greys them outside a selection, so there is no second palette.
 
-use super::build::write_webp;
+use super::bc7;
 use super::grid::{self, TILE_PX, ZMAX};
 use super::payload::{self, LodSpec};
 use super::placements::{self, Category, Kind, LOD_DETAIL, LOD_PARENT0, LOD_PARENT1, Placement};
@@ -35,10 +35,15 @@ use std::time::Instant;
 
 pub(super) const FORMAT_VERSION: u32 = 4;
 const NODE_M: [f64; 3] = [1024.0, 512.0, 256.0];
-/// Ground texture: 1024 px inside, 8 px gutter each side, at every level.
+/// Parent ground texture (levels 0 and 1): 1024 px inside, 8 px gutter.
 const INNER: usize = TILE_PX * ISLAND_GROUND_SCALE;
 const GUTTER: usize = GROUND_GUTTER * ISLAND_GROUND_SCALE;
 const SIDE: usize = INNER + 2 * GUTTER;
+/// Detail ground (level 2) at twice that: 8 px/m over 256 m, 16 px gutter,
+/// the same share of the texture as the parents' gutter. BC7 at this size
+/// costs the GPU what 4 px/m in RGBA8 did.
+const DETAIL_SCALE: usize = ISLAND_GROUND_SCALE * 2;
+const DETAIL_SIDE: usize = TILE_PX * DETAIL_SCALE + 2 * GROUND_GUTTER * DETAIL_SCALE;
 const HEIGHT_SIDE: usize = 129;
 const DETAIL_BUDGET: usize = 1_600_000;
 const PARENT1_BUDGET: usize = 600_000;
@@ -88,9 +93,10 @@ fn owner(p: &Placement) -> Option<(u32, u32)> {
     (cx < root_cols() * 4 && cy < root_rows() * 4).then_some((cx, cy))
 }
 
-/// sRGB ground texture with a gutter, `SIDE` square.
+/// sRGB ground texture with a gutter, `side` square (SIDE or DETAIL_SIDE).
 struct Ground {
     rgb: Vec<u8>,
+    side: usize,
     heights: Vec<f32>,
 }
 
@@ -110,21 +116,27 @@ fn decimate_heights(children: [&Ground; 4]) -> Vec<f32> {
 
 /// Parent ground: the children's interiors (NW, NE, SW, SE) as one 2x
 /// mosaic, box-filtered in linear light, gutter filled by edge clamp.
+/// Detail children (twice the pixels) fold 4x4 into each parent pixel.
 fn downsample(children: [&Ground; 4]) -> Ground {
     let lin: Vec<f32> = (0..=255u8).map(render::srgb_lin).collect();
     let mut inner = vec![0u8; INNER * INNER * 3];
+    let half = INNER / 2;
     for y in 0..INNER {
         for x in 0..INNER {
-            let (cx, cy) = (x * 2 / INNER, y * 2 / INNER);
+            let (cx, cy) = (x / half, y / half);
             let child = children[cy * 2 + cx];
-            let (lx, ly) = ((x * 2) % INNER, (y * 2) % INNER);
+            let child_gutter = child.side * GUTTER / SIDE;
+            let k = (child.side - 2 * child_gutter) / half;
+            let (lx, ly) = ((x % half) * k, (y % half) * k);
             for c in 0..3 {
                 let mut sum = 0.0;
-                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let at = ((GUTTER + ly + dy) * SIDE + GUTTER + lx + dx) * 3 + c;
-                    sum += lin[child.rgb[at] as usize];
+                for dy in 0..k {
+                    for dx in 0..k {
+                        let at = ((child_gutter + ly + dy) * child.side + child_gutter + lx + dx) * 3 + c;
+                        sum += lin[child.rgb[at] as usize];
+                    }
                 }
-                inner[(y * INNER + x) * 3 + c] = render::lin_srgb(sum * 0.25);
+                inner[(y * INNER + x) * 3 + c] = render::lin_srgb(sum / (k * k) as f32);
             }
         }
     }
@@ -136,7 +148,7 @@ fn downsample(children: [&Ground; 4]) -> Ground {
             rgb.extend_from_slice(&inner[(iy * INNER + ix) * 3..][..3]);
         }
     }
-    Ground { rgb, heights: decimate_heights(children) }
+    Ground { rgb, side: SIDE, heights: decimate_heights(children) }
 }
 
 struct Inputs<'a> {
@@ -153,7 +165,9 @@ struct Inputs<'a> {
 
 
 /// Level-2 grounds of one 2x2 group (row-major), with their lanes' raster.
-fn group_grounds(inputs: &Inputs, group: [(u32, u32); 4]) -> [Ground; 4] {
+/// Groups only folded into a coarse root stay at the parents' resolution.
+fn group_grounds(inputs: &Inputs, group: [(u32, u32); 4], detail: bool) -> [Ground; 4] {
+    let scale = if detail { DETAIL_SCALE } else { ISLAND_GROUND_SCALE };
     let mut terrain: Vec<&Placement> = group.iter()
         .flat_map(|xy| inputs.terrain.get(xy).into_iter().flatten().copied()).collect();
     terrain.sort_unstable_by_key(|p| p.pid);
@@ -171,10 +185,11 @@ fn group_grounds(inputs: &Inputs, group: [(u32, u32); 4]) -> [Ground; 4] {
         tris.retain_mut(render::PTri::prepare_preview_ground);
         let raster = prof::time(1, || render::rasterize(&tris, &materials, b[0], b[3]));
         drop(tris);
-        let (rgb, heights) = prof::time(2, || ground_tile(&raster, inputs.fallback, &quads, b, Some(inputs.roads), ISLAND_GROUND_SCALE));
-        debug_assert_eq!(rgb.len(), SIDE * SIDE * 3);
+        let (rgb, heights) = prof::time(2, || ground_tile(&raster, inputs.fallback, &quads, b, Some(inputs.roads), scale));
+        let side = TILE_PX * scale + 2 * GROUND_GUTTER * scale;
+        debug_assert_eq!(rgb.len(), side * side * 3);
         let heights = heights.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
-        Ground { rgb, heights }
+        Ground { rgb, side, heights }
     });
     std::array::from_fn(|_| grounds.next().unwrap())
 }
@@ -231,7 +246,7 @@ fn write_node(inputs: &Inputs, meshes: &mut payload::Meshes, level: usize, (x, y
     }
     let out = inputs.out;
     prof::time(7, || write_packed(&out.join(format!("{id}.t3")), &baked.raw))?;
-    prof::time(8, || write_webp(&out.join(format!("{id}.webp")), &ground.rgb, SIDE, 90.0))?;
+    prof::time(8, || bc7::write(&out.join(format!("{id}.gbc7")), &ground.rgb, ground.side))?;
     let height_bytes: Vec<u8> = ground.heights.iter().flat_map(|h| h.to_le_bytes()).collect();
     prof::time(9, || write_packed(&out.join(format!("{id}.height")), &height_bytes))?;
     let mut scenery = 0;
@@ -258,7 +273,7 @@ fn bake_root(inputs: &Inputs, (rx, ry): (u32, u32), detail: bool) -> Result<Vec<
     let l1 = children_of(rx, ry);
     let parts: Vec<(Ground, Vec<serde_json::Value>)> = l1.as_slice().par_iter().map(|&(x1, y1)| -> std::result::Result<_, String> {
         let l2 = children_of(x1, y1);
-        let grounds = group_grounds(inputs, l2);
+        let grounds = group_grounds(inputs, l2, detail);
         let mut rows = Vec::new();
         // One thread bakes the group's four tiles and their parent, which
         // mostly own the same props.
@@ -418,6 +433,7 @@ pub fn bake(regions: &[[f64; 4]]) -> Result<()> {
         "grid_bounds": BOUNDS, "node_metres": NODE_M,
         "root_cols": root_cols(), "root_rows": root_rows(),
         "ground_side": SIDE, "ground_gutter": GUTTER, "height_side": HEIGHT_SIDE,
+        "ground_format": "bc7", "ground_sides": [SIDE, SIDE, DETAIL_SIDE],
         "sun": render::SUN, "ocean_rgb": style::WATER_DEEP,
         "regions": regions, "nodes": rows,
         "reconciliation": "reconciliation.json",
@@ -446,7 +462,7 @@ mod tests {
 
     #[test]
     fn parent_heights_decimate_children() {
-        let child = |v: f32| Ground { rgb: vec![0; SIDE * SIDE * 3], heights: (0..HEIGHT_SIDE * HEIGHT_SIDE).map(|i| v + i as f32).collect() };
+        let child = |v: f32| Ground { rgb: vec![0; SIDE * SIDE * 3], side: SIDE, heights: (0..HEIGHT_SIDE * HEIGHT_SIDE).map(|i| v + i as f32).collect() };
         let c = [child(0.0), child(1e5), child(2e5), child(3e5)];
         let h = decimate_heights([&c[0], &c[1], &c[2], &c[3]]);
         assert_eq!(h[0], 0.0);
@@ -454,5 +470,29 @@ mod tests {
         assert_eq!(h[64], 1e5); // shared edge: east child's column 0
         assert_eq!(h[65], 1e5 + 2.0);
         assert_eq!(h[HEIGHT_SIDE * HEIGHT_SIDE - 1], 3e5 + (HEIGHT_SIDE * HEIGHT_SIDE - 1) as f32);
+    }
+
+    #[test]
+    fn detail_children_fold_four_by_four_into_parents() {
+        // Each detail child is one flat colour inside, another in its gutter.
+        let gutter = DETAIL_SIDE * GUTTER / SIDE;
+        let child = |v: u8| {
+            let mut rgb = vec![0u8; DETAIL_SIDE * DETAIL_SIDE * 3];
+            for y in gutter..DETAIL_SIDE - gutter {
+                for x in gutter..DETAIL_SIDE - gutter {
+                    rgb[(y * DETAIL_SIDE + x) * 3..][..3].copy_from_slice(&[v; 3]);
+                }
+            }
+            Ground { rgb, side: DETAIL_SIDE, heights: vec![0.0; HEIGHT_SIDE * HEIGHT_SIDE] }
+        };
+        let c = [child(10), child(60), child(120), child(250)];
+        let parent = downsample([&c[0], &c[1], &c[2], &c[3]]);
+        assert_eq!((parent.side, gutter), (SIDE, 16));
+        let at = |x: usize, y: usize| parent.rgb[(y * SIDE + x) * 3];
+        assert_eq!(at(GUTTER, GUTTER), 10);
+        assert_eq!(at(SIDE - GUTTER - 1, GUTTER), 60);
+        assert_eq!(at(GUTTER, SIDE - GUTTER - 1), 120);
+        assert_eq!(at(SIDE - GUTTER - 1, SIDE - GUTTER - 1), 250);
+        assert_eq!(at(0, 0), 10, "gutter clamps to the edge");
     }
 }

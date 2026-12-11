@@ -205,7 +205,9 @@ pub(super) fn ground_tile(
 ) -> (Vec<u8>, Vec<u8>) {
     let out_mpp = grid::MAX_MPP / scale as f64;
     let out_w = OUT_W * scale;
-    let ss = SS / scale;
+    // Raster samples under output pixel i along one axis. Past the raster's
+    // resolution (scale above SS) neighbouring pixels share one sample.
+    let span = |i: usize| (i * SS / scale)..((i + 1) * SS / scale).max(i * SS / scale + 1);
     let margin_px = MARGIN_PX * scale;
     let tile_px = TILE_PX * scale;
     let feather = FEATHER_PX * scale as u32;
@@ -226,7 +228,7 @@ pub(super) fn ground_tile(
     // metres instead of meeting it in a hard straight seam.
     let covered: Vec<bool> = (0..out_w * out_w).map(|i| {
         let (x, y) = (i % out_w, i / out_w);
-        (y * ss..(y + 1) * ss).any(|sy| (x * ss..(x + 1) * ss).any(|sx| raster.z[sy * RAS_W + sx].is_finite()))
+        span(y).any(|sy| span(x).any(|sx| raster.z[sy * RAS_W + sx].is_finite()))
     }).collect();
     let gap = if island { distance_to(&covered, false, out_w, feather) } else { vec![feather; out_w * out_w] };
     for y in 0..out_w {
@@ -237,8 +239,8 @@ pub(super) fn ground_tile(
             let mut z = f32::NEG_INFINITY;
             let mut pool = f32::NEG_INFINITY;
             let mut count = 0;
-            for sy in y * ss..(y + 1) * ss {
-                for sx in x * ss..(x + 1) * ss {
+            for sy in span(y) {
+                for sx in span(x) {
                     let j = sy * RAS_W + sx;
                     pool = pool.max(raster.water[j]);
                     if raster.z[j].is_finite() {
@@ -316,14 +318,16 @@ pub(super) fn ground_tile(
     } else {
         (grassy.clone(), vec![true; out_w * out_w])
     };
+    // The pale lawn edge keeps its width in metres at any resolution.
+    let edge = 2 * (scale / 2).max(1);
     let size = tile_px + 2 * gutter;
     let mut rgb = Vec::with_capacity(size * size * 3);
     for y in margin_px - gutter..margin_px + tile_px + gutter {
         for x in margin_px - gutter..margin_px + tile_px + gutter {
             let i = y * out_w + x;
-            let z = raster.z[(y * ss) * RAS_W + x * ss];
+            let z = raster.z[span(y).start * RAS_W + span(x).start];
             if grassy[i] && lawn[i] && (!island || z < 34.0)
-                && render::grass_edge_neighbours(x, y, out_w).into_iter().any(|j| !lawn[j] && !wet[j] && paved[j]) {
+                && render::grass_edge_neighbours(x, y, out_w, edge).into_iter().any(|j| !lawn[j] && !wet[j] && paved[j]) {
                 rgb.extend_from_slice(&style::GRASS_EDGE);
             } else {
                 let mut colour = colours[i];
@@ -331,7 +335,7 @@ pub(super) fn ground_tile(
                     // Suppress low-contrast sub-metre speckle without blurring
                     // lawn edges or bright taxi markings into the apron.
                     let mut count = 1.0;
-                    for j in render::grass_edge_neighbours(x, y, out_w).into_iter()
+                    for j in render::grass_edge_neighbours(x, y, out_w, edge).into_iter()
                         .chain([i - 1, i + 1, i - out_w, i + out_w])
                     {
                         if !wet[j] && colours[j].iter().zip(colours[i]).all(|(a, b)| (a - b).abs() < 0.09) {

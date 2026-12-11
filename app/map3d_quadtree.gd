@@ -83,6 +83,9 @@ class QNode:
 	var foliage_density := 1.0
 
 var _dir := ""
+## Grounds baked as BC7 with their mips (manifest ground_format "bc7");
+## older bakes ship WebP that is mipmapped here.
+var _bc7 := false
 var _roots: Array[QNode] = []
 var _all: Array[QNode] = []
 var _materials: Array[Material] = []
@@ -118,6 +121,7 @@ func setup(data_dir: String, manifest: Dictionary, origin: Vector2, materials: A
 	if int(manifest.get("format_version", -1)) != 4:
 		return false
 	_dir = data_dir
+	_bc7 = str(manifest.get("ground_format", "")) == "bc7"
 	_materials.assign(materials)
 	var deep: Array = manifest.ocean_rgb
 	_deep = Color8(deep[0], deep[1], deep[2])
@@ -427,7 +431,7 @@ func _collect_jobs() -> void:
 ## Worker thread: files to mesh arrays and an image. No scene access.
 func _decode(n: QNode) -> void:
 	var base := _dir.path_join(n.id)
-	var image := Mesh3.webp(base + ".webp")
+	var image := Mesh3.bc7(base + ".gbc7") if _bc7 else Mesh3.webp(base + ".webp")
 	var height_bytes := Mesh3.read_packed(base + ".height", 4 * HEIGHT_SIDE * HEIGHT_SIDE)
 	var raw := Mesh3.read_packed(base + ".t3", Mesh3.PAYLOAD_HEADER_BYTES + n.triangles * Mesh3.GODOT_TRIANGLE_BYTES)
 	if image == null or height_bytes.size() != 4 * HEIGHT_SIDE * HEIGHT_SIDE:
@@ -435,9 +439,12 @@ func _decode(n: QNode) -> void:
 	var ranges := Mesh3.payload_ranges(raw)
 	if ranges.is_empty():
 		return
-	if n.level == 0:
-		image.resize(ROOT_TEXTURE, ROOT_TEXTURE, Image.INTERPOLATE_BILINEAR)
-	image.generate_mipmaps()
+	# BC7 roots keep their full 1040 px: a quarter of RGBA8's bytes, so the
+	# same memory as the old 520 px roots.
+	if not _bc7:
+		if n.level == 0:
+			image.resize(ROOT_TEXTURE, ROOT_TEXTURE, Image.INTERPOLATE_BILINEAR)
+		image.generate_mipmaps()
 	var heights := height_bytes.to_float32_array()
 	var surfaces := []
 	var body := raw.slice(Mesh3.PAYLOAD_HEADER_BYTES)

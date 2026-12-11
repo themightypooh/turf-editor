@@ -754,9 +754,9 @@ pub(super) fn near_grass_colour(colour: [f32; 3], grass: [f32; 3]) -> bool {
     (0..3).map(|c| (colour[c] - grass[c]).abs()).sum::<f32>() < 0.06
 }
 
-pub(super) fn grass_edge_neighbours(x: usize, y: usize, width: usize) -> [usize; 4] {
+pub(super) fn grass_edge_neighbours(x: usize, y: usize, width: usize, step: usize) -> [usize; 4] {
     let i = y * width + x;
-    [i + 2, i - 2, i + 2 * width, i - 2 * width]
+    [i + step, i - step, i + step * width, i - step * width]
 }
 
 /// Shade one tile from its binned triangles.
@@ -903,7 +903,7 @@ pub fn render_tile(
             let s = surface[o];
             let mut c = col[o];
             if grassy[o] {
-                let near_other = grass_edge_neighbours(ox, oy, OUT_W).into_iter()
+                let near_other = grass_edge_neighbours(ox, oy, OUT_W, 2).into_iter()
                     .any(|q| !grassy[q] && pid[q] == 0 && !is_water(q));
                 if near_other {
                     c = edge_lin;
