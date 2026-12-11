@@ -9,7 +9,7 @@
 - Gate 08:06 exit 0: holes 0, pops 0, unsettled 0. p95 ms (rep1): cap/overview 12.9, z0.7 9.5, z3 32.2 (max spikes ~100). Before this pass: overview 67.7, z0.7 64.6, z3 56.7.
 ## Not done (Po closed it)
 - Step 3 perf: shadow pass draws ~2x the visible prims (31M vs 16.7M at park_z1.5), so cut shadow casters (far tiles/props, shorter max distance). Main-thread `_upload`/MultiMesh build spikes 40-170 ms while zooming: spread over frames with a ms budget (app/map3d_quadtree.gd). z3 spikes remain.
-- Known bug: checkerboard/diamond pattern on the water (visible at z0.7). Not fixed.
+- Water checkerboard FIXED: sea-level harbour water planes baked into the building payload (WATER_SHALLOW, y~0.5) were lit over the ground ocean in tile pieces. map3d_blocks.gdshader now discards that colour below y 2 m; raised pools keep theirs. Proof: evidence/2026-12-11-finish/water_checker_before_after.png. Gate rep0 holes 0 pops 0; rep1 not run (one exit crash 0xC0000005 after rep0 - unclear, rerun gate once when TURF is closed).
 - Probe flake: card_probe sometimes logs nothing and times out at startup (2 of 4 runs); a rerun works.
 - `TURF_CARD_ATLAS` env var dumps the atlas PNGs (debug hook, harmless).
 ## How to test

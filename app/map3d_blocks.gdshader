@@ -39,6 +39,13 @@ void fragment() {
 	if (fade < 0.0 ? d < 1.0 + fade : d >= fade) {
 		discard;
 	}
+	// Harbour and marina water planes baked from model members lie on the
+	// sea (about y 0.5) in tile-sized pieces, lit and shadowed, over the
+	// ground's unlit ocean: a pale checkerboard. The ground already paints
+	// the sea and ground-level pools, so only raised pools keep their plane.
+	if (world.y < 2.0 && all(lessThan(abs(paint.rgb - vec3(128.0, 168.0, 172.0) / 255.0), vec3(0.006)))) {
+		discard;
+	}
 	// Po pick 2026-12-10: real material colours (F) at 75% over light grey.
 	vec3 c = paint_mode == 1 ? paint.rgb : mix(vec3(0.76, 0.75, 0.72), paint.rgb, 0.75);
 	vec3 albedo = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
