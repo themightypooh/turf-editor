@@ -35,6 +35,14 @@ construction tower, the glass tower, the marina and the downtown park).
 Also in this round: the game-file re-pull that Po stopped earlier gets
 finished, because every later bake reads those files.
 
+## How long it takes
+
+About 1 hour of PC time, plus Part B. Part B is a one-time catch-up of
+the game-file re-pull Po stopped earlier: about 6 minutes if that run was
+nearly done, up to about 70 minutes if it had barely started. The full
+bake needs it either way. Part A's results are pushed after about 20
+minutes, before Part B starts.
+
 ## Rules for this round (no exceptions)
 
 - Run the steps in order. Do not skip, reorder, add steps or change any
@@ -84,7 +92,7 @@ Get-Process turf-airport-map, TURF -ErrorAction SilentlyContinue | Format-Table 
 - Something listed that you did not start: **stop here** and tell Po what
   is running. Do not stop it.
 
-## Part 1: Pull, test, build (about 5 to 10 minutes)
+## Part 1: Pull, test, build (about 5 minutes)
 
 ```powershell
 git -C $Repo fetch origin
@@ -103,7 +111,7 @@ What correct looks like:
 Stop rule: if the test count differs or anything fails, push the test
 output (Part E, file `test-output.txt`) and stop.
 
-## Part A: Decimation sweep on five tiles (about 10 to 40 minutes)
+## Part A: Decimation sweep on five tiles (about 5 to 15 minutes)
 
 This bakes the building meshes of five 256 m tiles four ways (grid snap,
 then decimation at 0.25, 0.5 and 1) and measures each against the original
@@ -170,10 +178,11 @@ starts `MAP-3D INGEST`.
 - If `exit=` is not 0 or there is no `MAP-3D INGEST` line: push Part E's
   ingest files and stop.
 
-## Part C: Three bakes of the same block, with timing (about 30 to 60 minutes total)
+## Part C: Three bakes of the same block, with timing (about 15 minutes total)
 
 The same block baked three ways: grid snap (today), decimation 0.5 and
-decimation 1. Each bake also bakes the rest of the island at low detail
+decimation 1. Each bake took 4 to 5 minutes on this PC in the last
+rounds (evidence/2026-12-10-bake-speed), so about 15 minutes for all three. Each bake also bakes the rest of the island at low detail
 (that is normal for a block bake) and logs how long each step took.
 
 ```powershell
@@ -200,7 +209,7 @@ What correct looks like, for each of the three bakes:
 Stop rule: if any bake prints `HARD TIMEOUT`, a non-zero `exit=`, or no
 `ISLAND BAKE` line, push Part E's files for the bakes done so far and stop.
 
-## Part D: Export the exe, screenshots and the performance check (about 40 to 70 minutes)
+## Part D: Export the exe, screenshots and the performance check (about 30 to 40 minutes)
 
 One exe from this branch, copied next to each bake so each one opens its
 own map. The screenshot probe takes the same 14 views of this block on all
