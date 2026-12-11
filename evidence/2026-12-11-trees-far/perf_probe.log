@@ -1,0 +1,17 @@
+PERF move>overview  frame_p95=22.9 med=17.1 rcpu_p95=0.6 rgpu_p95=1.5 process_p95=46.9 draws=250 objects=250 prims=4917224 shadow_draws=0 shadow_prims=0 drawn=120 resident=120 scenery_mmi=0
+PERF overview       frame_p95=20.7 med=15.7 rcpu_p95=1.2 rgpu_p95=3.9 process_p95=75.5 draws=577 objects=577 prims=10879251 shadow_draws=0 shadow_prims=0 drawn=266 resident=579 scenery_mmi=0
+PERF move>z0.7      frame_p95=32.2 med=20.9 rcpu_p95=1.3 rgpu_p95=3.4 process_p95=75.5 draws=468 objects=468 prims=5706483 shadow_draws=0 shadow_prims=0 drawn=293 resident=666 scenery_mmi=875
+PERF z0.7           frame_p95=22.7 med=16.8 rcpu_p95=1.3 rgpu_p95=3.1 process_p95=38.9 draws=432 objects=432 prims=4934784 shadow_draws=0 shadow_prims=0 drawn=293 resident=1034 scenery_mmi=875
+PERF move>park_z1.5 frame_p95=75.9 med=11.5 rcpu_p95=1.8 rgpu_p95=7.1 process_p95=97.4 draws=296 objects=296 prims=6898524 shadow_draws=133 shadow_prims=13171759 drawn=290 resident=1057 scenery_mmi=574
+PERF park_z1.5      frame_p95=17.6 med=12.5 rcpu_p95=0.9 rgpu_p95=12.3 process_p95=24.6 draws=384 objects=384 prims=16735709 shadow_draws=154 shadow_prims=31367957 drawn=308 resident=1380 scenery_mmi=894
+PERF move>z3        frame_p95=22.5 med=21.8 rcpu_p95=0.6 rgpu_p95=22.2 process_p95=43.5 draws=125 objects=125 prims=6922742 shadow_draws=91 shadow_prims=20690794 drawn=281 resident=1380 scenery_mmi=279
+PERF z3             frame_p95=22.5 med=21.1 rcpu_p95=0.7 rgpu_p95=22.2 process_p95=28.7 draws=123 objects=123 prims=6417369 shadow_draws=62 shadow_prims=15090695 drawn=281 resident=1366 scenery_mmi=279
+PERF move>overview  frame_p95=8.7 med=8.4 rcpu_p95=1.2 rgpu_p95=8.3 process_p95=30.3 draws=918 objects=918 prims=24073350 shadow_draws=0 shadow_prims=0 drawn=266 resident=1366 scenery_mmi=0
+PERF overview       frame_p95=7.8 med=7.0 rcpu_p95=0.7 rgpu_p95=3.8 process_p95=10.4 draws=577 objects=577 prims=10879251 shadow_draws=0 shadow_prims=0 drawn=266 resident=1366 scenery_mmi=0
+PERF move>z0.7      frame_p95=27.9 med=7.1 rcpu_p95=1.3 rgpu_p95=3.0 process_p95=13.0 draws=468 objects=468 prims=5706483 shadow_draws=0 shadow_prims=0 drawn=293 resident=1374 scenery_mmi=875
+PERF z0.7           frame_p95=37.9 med=7.0 rcpu_p95=1.1 rgpu_p95=2.9 process_p95=65.8 draws=432 objects=432 prims=4934784 shadow_draws=0 shadow_prims=0 drawn=293 resident=1428 scenery_mmi=875
+PERF move>park_z1.5 frame_p95=62.2 med=61.4 rcpu_p95=1.1 rgpu_p95=61.6 process_p95=169.2 draws=384 objects=384 prims=16735709 shadow_draws=154 shadow_prims=31367957 drawn=308 resident=1380 scenery_mmi=894
+PERF park_z1.5      frame_p95=62.9 med=60.2 rcpu_p95=1.1 rgpu_p95=62.6 process_p95=63.8 draws=384 objects=384 prims=16735709 shadow_draws=154 shadow_prims=31367957 drawn=308 resident=1380 scenery_mmi=894
+PERF move>z3        frame_p95=40.6 med=34.2 rcpu_p95=0.6 rgpu_p95=35.3 process_p95=69.8 draws=123 objects=123 prims=6417369 shadow_draws=62 shadow_prims=15090695 drawn=281 resident=1366 scenery_mmi=279
+PERF z3             frame_p95=21.9 med=20.9 rcpu_p95=0.5 rgpu_p95=21.6 process_p95=55.1 draws=123 objects=123 prims=6417369 shadow_draws=62 shadow_prims=15090695 drawn=281 resident=1366 scenery_mmi=279
+PERF DONE
