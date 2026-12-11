@@ -62,7 +62,7 @@ static func open(tree: SceneTree, center: Vector2, radius: float, focus_id: Stri
 			while DirAccess.dir_exists_absolute("%s-%d" % [dest, n]):
 				n += 1
 			dest = "%s-%d" % [dest, n]
-		var err := AreaIndex.materialize(records, spot, radius, dest, focus_id, "Area %s %s (%d m)" % [ew, ns, int(radius)], true)
+		var err := AreaIndex.materialize(records, spot, radius, dest, focus_id, "Area %s %s (%d x %d m)" % [ew, ns, int(radius) * 2, int(radius) * 2], true)
 		if err != "":
 			return err
 	## Every model in the circle needs a mesh: buildings and ground pieces are not in the prop library.

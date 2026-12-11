@@ -905,7 +905,7 @@ static func materialize(records: Array, center: Array, radius: float, dest: Stri
 			continue
 		var p: Array = rec.position
 		var d := Vector2(float(p[0]), float(p[1])).distance_to(Vector2(cx, cy))
-		if d > radius and not picked_already:
+		if not picked_already and (absf(float(p[0]) - cx) > radius or absf(float(p[1]) - cy) > radius):
 			continue
 		picked.append([d, rec])
 	picked.sort_custom(func(a, b): return a[0] < b[0])
