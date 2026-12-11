@@ -348,7 +348,7 @@ func toast(text: String, kind := "", ms := 3200, _with_undo := false) -> void:
 	_msg_timer.start(maxf(float(ms if ms > 0 else 8000), 2500.0) / 1000.0)
 
 
-# ================================================================ top-right bar and the message box
+# ================================================================ top-centre bar and the message box
 func _build_bar() -> Control:
 	_bar = UITheme.row(6)
 	_bar.name = "EditBar"
