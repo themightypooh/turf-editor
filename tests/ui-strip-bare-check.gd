@@ -94,7 +94,7 @@ func wait_models(ui, seconds: float) -> void:
 
 ## Every visible Control / Window that is not the 3D view or the Asset Browser drawer (its bar, handle and grid).
 func stray_ui(main: Control, ui) -> Array:
-	var allowed_roots: Array = [ui.view3d, ui.asset_drawer, ui.drawer_handle]
+	var allowed_roots: Array = [ui.view3d, ui.asset_drawer, ui.drawer_handle, ui._bar, ui._msg]
 	var bad := []
 	var stack: Array = [root]
 	while not stack.is_empty():
@@ -314,6 +314,7 @@ func phase_edit() -> void:
 	facts["slot"] = slot
 	facts["state_before"] = st0
 	# the edit, only through EditorOps: select, move 1.25 m / -0.5 m / +0.25 m, turn 90°
+	ui.ed.protect_map = false   # an area's own objects are locked by default; this edit is on purpose
 	ops.select([slot])
 	ops.nudge(Vector3(1.25, -0.5, 0.25))
 	ops.rotate_quarter()
@@ -347,6 +348,7 @@ func phase_edit() -> void:
 	await shot("edit_reloaded.png")
 	# undo / redo through EditorOps on the reopened room
 	var ops2: EditorOps = ui2.ops
+	ui2.ed.protect_map = false
 	ops2.select([slot])
 	ops2.rotate_fine()
 	var label := ops2.undo()

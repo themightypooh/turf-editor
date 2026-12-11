@@ -40,6 +40,7 @@ const FLY_KEYS := [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E]
 
 var ed: Editor
 var container: SubViewportContainer
+var _drop_catch: Control
 var vp: SubViewport
 var cam: Camera3D
 var world_root: Node3D       # the interior space root (turned -90° about X: interior z = world y)
@@ -173,6 +174,14 @@ func _init() -> void:
 	container.gui_input.connect(_input_3d)
 	container.mouse_exited.connect(_on_mouse_exit)
 	container.set_drag_forwarding(Callable(), _can_drop, _drop)
+	# Godot never offers a GUI drag to the SubViewportContainer, so an Asset Browser tile dragged over the
+	# view did nothing. This see-through catcher sits on top and takes the mouse only while a drag is on.
+	_drop_catch = Control.new()
+	_drop_catch.name = "DropCatch"
+	_drop_catch.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_drop_catch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_drop_catch.set_drag_forwarding(Callable(), _can_drop, _drop)
+	add_child(_drop_catch)
 	_glass = StyleBoxFlat.new()
 	_glass.bg_color = GLASS
 	_glass.border_color = UITheme.OUTLINE
@@ -966,7 +975,7 @@ func _down(mb: InputEventMouseButton) -> void:
 	if mb.alt_pressed and (hit.is_empty() or not ed.doc.movable(hit.slot)):
 		_drag = {"type": "orbit", "last": pos, "pivot": _orbit_pivot(pos)}
 		return
-	if not hit.is_empty() and ed.doc.movable(hit.slot) and not ed.is_user_locked(hit.slot):
+	if not hit.is_empty() and ed.doc.movable(hit.slot) and not ed.is_user_locked(hit.slot) and not ed.is_map_protected(hit.slot):
 		var was := ed.is_sel(hit.slot)
 		if not was:
 			ed.select_slot_or_group(hit.slot, "add" if add else "set", mb.alt_pressed)
@@ -1355,6 +1364,10 @@ func _notification(what: int) -> void:
 		reset_interaction()         # a mid-drag 3D<->Plan flip: the mouse-up never arrives here
 	elif what == NOTIFICATION_MOUSE_EXIT:
 		_on_mouse_exit()
+	elif what == NOTIFICATION_DRAG_BEGIN and _drop_catch:
+		_drop_catch.mouse_filter = Control.MOUSE_FILTER_STOP
+	elif what == NOTIFICATION_DRAG_END and _drop_catch:
+		_drop_catch.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	elif what == NOTIFICATION_DRAG_END:
 		if asset_drop_end_cb.is_valid():
 			asset_drop_end_cb.call()

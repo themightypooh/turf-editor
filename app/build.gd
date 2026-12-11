@@ -542,9 +542,12 @@ static func _patch_interior(doc: RoomDoc) -> Array:
 ## per changed record. Y and Z stay the file's own floats unless the edit actually moved them.
 static func _patch_area(doc: RoomDoc) -> Array:
 	var by := {}
+	var added := []
 	for i in doc.n:
 		var res := str(doc.slots[i].get("resource", ""))
 		if res == "":
+			if not doc.state(i).hidden and str(doc.state(i).model) != "sky_spare":
+				added.append(i)
 			continue
 		if not by.has(res):
 			by[res] = []
@@ -553,6 +556,7 @@ static func _patch_area(doc: RoomDoc) -> Array:
 	var written: Array = []
 	var changed := 0
 	var review: Array = []
+	var unknown: Array = []
 	for res in by:
 		var info: Dictionary = resources.get(res, {})
 		var orig_rel := str(info.get("file", ""))
@@ -566,6 +570,7 @@ static func _patch_area(doc: RoomDoc) -> Array:
 			return [false, "%s is not a metadata resource." % res]
 		m.parse()
 		var touched := false
+		var here := 0
 		for i in by[res]:
 			var s: Dictionary = doc.slots[i]
 			var st := doc.state(i)
@@ -589,18 +594,25 @@ static func _patch_area(doc: RoomDoc) -> Array:
 				if absf(float(editp[k]) - float(orig[k])) > 0.0001:
 					newp[k] = float(editp[k])
 					moved = true
-			if not moved:
+			# rotation is read raw from the file (Area._read_entities), so it is written back raw
+			var rot = st.rotation if not _same4(st.rotation, s.rotation) else null
+			if st.hidden:
+				# deleted: shrunk to 1 % in place (the file can't lose a record; same as game interiors)
+				m.set_entity(o, null, null, null, 0.01, 0.01)
+			elif moved or rot != null:
+				m.set_entity(o, null, newp if moved else null, rot, null, null)
+			else:
 				continue
-			m.set_entity(o, null, newp, null, null, null)
 			touched = true
-			changed += 1
+			here += 1
 		if not touched:
 			continue
 		if m.d.size() != size:
 			return [false, "internal error: %s changed size." % res]
 		var entry := str(info.get("archive", ""))
 		if entry == "":
-			return [false, "This area came straight from levels.rpf entries (%s), and T.U.R.F. doesn't know their game file path yet, so the edit can't be installed. Your edits are kept." % res]
+			unknown.append(res)   # no game path yet: these edits are kept but can't be written
+			continue
 		var out := doc.work.path_join("mod").path_join(entry)
 		DirAccess.make_dir_recursive_absolute(out.get_base_dir())
 		var f := FileAccess.open(out, FileAccess.WRITE)
@@ -609,11 +621,41 @@ static func _patch_area(doc: RoomDoc) -> Array:
 		f.store_buffer(m.d)
 		f.close()
 		written.append(entry)
+		changed += here
+	# new props: not records the game file has, so the mod spawns them (world space, Z-up, like the slots)
+	var spawns := []
+	for i in added:
+		var st := doc.state(i)
+		var p: Array = st.position
+		var o := {"slot": i, "model": st.model, "world": [float(p[0]), float(p[1]), float(p[2])],
+				"heading_deg": snappedf(fposmod(yaw_deg_of(st.rotation), 360.0), 1e-4), "key": hex64(name64(st.model))}
+		var e := q_to_euler_zyx(world_q(0.0, st.rotation))
+		o["rotation_deg"] = [snappedf(rad_to_deg(e[0]), 1e-4), snappedf(rad_to_deg(e[1]), 1e-4), snappedf(fposmod(rad_to_deg(e[2]), 360.0), 1e-4)]
+		if not is_equal_approx(float(st.scale[0]), 1.0) or not is_equal_approx(float(st.scale[1]), 1.0):
+			o["scale"] = [float(st.scale[0]), float(st.scale[1])]
+		spawns.append(o)
+	var sp_path := doc.work.path_join("spawns.json")
+	if spawns.is_empty():
+		DirAccess.remove_absolute(sp_path)
+	elif RoomDoc.write_json(sp_path, {"area": doc.name, "kind": "area", "spawns": spawns}) != OK:
+		return [false, "Could not write spawns.json."]
 	if not review.is_empty():
 		RoomDoc.write_json(doc.work.path_join("review.json"), {"version": 1, "items": review})
-		if changed == 0:
+		if changed == 0 and spawns.is_empty():
 			return [false, "The edit was kept, but %d record(s) no longer match the game file. See review.json." % review.size()]
-	var line := "%d placement(s) changed in %d file(s)." % [changed, written.size()]
-	if written.is_empty():
-		line = "No placement moved, so nothing was written."
+	var line := "%d placement(s) changed in %d file(s), %d new prop(s) -> spawns.json." % [changed, written.size(), spawns.size()]
+	if not unknown.is_empty():
+		var why := "Changes to the game's own objects here can't be installed yet: T.U.R.F. doesn't know the game file path of %s. Your edits are kept." % ", ".join(unknown)
+		if spawns.is_empty() and written.is_empty():
+			return [false, why]
+		line += " " + why
+	elif written.is_empty() and spawns.is_empty():
+		line = "Nothing changed, so nothing was written."
 	return [true, line]
+
+
+static func _same4(a: Array, b: Array) -> bool:
+	for k in 4:
+		if absf(float(a[k]) - float(b[k])) > 1e-5:
+			return false
+	return true

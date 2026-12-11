@@ -1,5 +1,7 @@
 ## TURF bare editor: the 3D view of the room or area with its camera controls, the Asset Browser
-## drawer along the bottom (as it was before the strip), and two hotkeys (Ctrl+S save, Ctrl+Q quit).
+## drawer along the bottom (as it was before the strip), a small bar top centre (Undo, Redo, Save, Build,
+## and in a map area the "Map objects locked" switch), on-screen messages, and the hotkeys Ctrl+Z / Ctrl+Y
+## (Ctrl+Shift+Z) undo / redo, Ctrl+S save, Ctrl+B build, Delete removes the selection, Ctrl+Q quit.
 ##
 ## The full editor UI this replaced (header, Outliner, toolbars, Inspector, menus, dialogs, status bar,
 ## help, command palette...) is parked, not deleted: res://app/parked_ui/ (README.md there says how to
@@ -52,6 +54,13 @@ var _ask_dlg: ConfirmationDialog
 var _ask_lbl: Label
 var _ask_edit: LineEdit
 var _ask_cb: Callable
+var _bar: HBoxContainer            # top centre: Undo, Redo, Save, Build, Map objects locked
+var _b_undo: Button
+var _b_redo: Button
+var _b_lock: Button
+var _msg: PanelContainer           # the on-screen message (top centre), hides itself
+var _msg_lbl: Label
+var _msg_timer: Timer
 
 
 func open_room(dir: String) -> String:
@@ -78,7 +87,12 @@ func open_room(dir: String) -> String:
 	view3d.wall_tool = WallTool.new()
 	library.setup(self, ed, thumbs)
 	_preload_thumbs.call_deferred()
-	ed.toast.connect(func(t, k, _m, _u): toast(t, k))
+	ed.toast.connect(func(t, k, m, _u): toast(t, k, m))
+	ed.confirm_hide.connect(func(_c): ed.delete_sel(true))
+	ed.status_changed.connect(func(_t, _d): _sync_bar())
+	ed.slots_changed.connect(func(_l): _sync_bar())
+	_b_lock.visible = doc.kind == "area"
+	_sync_bar()
 
 	ops.apply_snap(0.25, 15.0)
 	ops.set_move_mode("grid")
@@ -161,6 +175,8 @@ func _build_shell() -> void:
 	view3d.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	view_box.add_child(view3d)
 
+	view_box.add_child(_build_bar())
+	view_box.add_child(_build_msg())
 	workspace.add_child(_build_drawer_handle())
 	workspace.add_child(_build_asset_drawer())
 
@@ -318,10 +334,117 @@ func _set_status_hint(text: String) -> void:
 		print("[TURF] ", text)
 
 
-## No toasts in the bare editor: messages go to the log only.
-func toast(text: String, kind := "", _ms := 3200, _with_undo := false) -> void:
-	var plain := RegEx.create_from_string("\\[/?[a-z]+[^\\]]*\\]").sub(text, "", true).replace("\n", " ")
-	print("[TURF%s] %s" % ["" if kind == "" else " " + kind, plain])
+## Messages show on screen (top centre) for a few seconds, and go to the log.
+func toast(text: String, kind := "", ms := 3200, _with_undo := false) -> void:
+	var plain := RegEx.create_from_string("\\[/?[a-z]+[^\\]]*\\]").sub(text, "", true)
+	print("[TURF%s] %s" % ["" if kind == "" else " " + kind, plain.replace("\n", " ")])
+	if _msg == null:
+		return
+	_msg_lbl.text = plain
+	var col: Color = {"ok": UITheme.OK, "warn": UITheme.WARN, "err": UITheme.ERR}.get(kind, UITheme.BORDER)
+	var sb := UITheme.box(UITheme.BG1, col, 6, Vector4(14, 8, 14, 8), 2)
+	_msg.add_theme_stylebox_override("panel", sb)
+	_msg.visible = true
+	_msg_timer.start(maxf(float(ms if ms > 0 else 8000), 2500.0) / 1000.0)
+
+
+# ================================================================ top-right bar and the message box
+func _build_bar() -> Control:
+	_bar = UITheme.row(6)
+	_bar.name = "EditBar"
+	_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_bar.offset_top = 10
+	_b_undo = _bar_button("Undo", "Undo the last change (Ctrl+Z)", func(): do_undo())
+	_b_redo = _bar_button("Redo", "Redo (Ctrl+Y or Ctrl+Shift+Z)", func(): do_redo())
+	_b_lock = _bar_button("Map objects locked", "On: the game's own objects in this area can't be moved or deleted by accident.\nOff: they can. Props you add are always editable.", func(): _toggle_map_lock())
+	_b_lock.toggle_mode = true
+	_b_lock.button_pressed = true
+	_bar_button("Save", "Save the layout (Ctrl+S). It also saves by itself as you work.", func(): do_save())
+	var b := _bar_button("Build mod", "Save, then write the mod files for the game (Ctrl+B)", func(): do_build())
+	b.theme_type_variation = &"Primary"
+	return _bar
+
+
+func _bar_button(text: String, tip: String, cb: Callable) -> Button:
+	var b := UITheme.button(text, "", tip)
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", 16)
+	b.pressed.connect(cb)
+	_bar.add_child(b)
+	return b
+
+
+func _build_msg() -> Control:
+	_msg = PanelContainer.new()
+	_msg.name = "Message"
+	_msg.visible = false
+	_msg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_msg.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_msg.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_msg.offset_top = 60
+	_msg_lbl = Label.new()
+	_msg_lbl.add_theme_font_size_override("font_size", 18)
+	_msg_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_msg.add_child(_msg_lbl)
+	_msg_timer = Timer.new()
+	_msg_timer.one_shot = true
+	_msg_timer.timeout.connect(func(): _msg.visible = false)
+	_msg.add_child(_msg_timer)
+	return _msg
+
+
+func _sync_bar() -> void:
+	if _b_undo == null or ops == null:
+		return
+	_b_undo.disabled = not ops.can_undo()
+	_b_redo.disabled = not ops.can_redo()
+
+
+func _toggle_map_lock() -> void:
+	ed.protect_map = _b_lock.button_pressed
+	_b_lock.text = "Map objects locked" if ed.protect_map else "Map objects unlocked"
+	toast("The game's own objects are locked: only props you add can be moved." if ed.protect_map
+			else "The game's own objects can now be moved and deleted. Lock them again when done.", "" if ed.protect_map else "warn")
+
+
+func do_undo() -> void:
+	if not ops.can_undo():
+		toast("Nothing to undo.")
+		return
+	var what := ops.undo()
+	toast("Undid: %s" % what if what != "" else "Undone.")
+	_sync_bar()
+
+
+func do_redo() -> void:
+	if not ops.can_redo():
+		toast("Nothing to redo.")
+		return
+	ops.redo()
+	toast("Redone.")
+	_sync_bar()
+
+
+func do_save() -> void:
+	if ops.save_now():
+		toast("Saved.", "ok", 2000)
+	else:
+		toast("Could not save. See the log.", "err")
+
+
+func do_build() -> void:
+	toast("Building...", "", 10000)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if not ops.save_now():
+		toast("Not built: the layout could not be saved first.", "err", 8000)
+		return
+	var info := RoomBuild.build_info(doc, true, [])
+	if not info.get("ok", false):
+		toast("%s\n%s" % [info.get("title", "Build failed"), info.get("text", "")], "err", 10000)
+		return
+	toast("Mod built. %s\n%s" % [info.get("summary", ""), ProjectSettings.globalize_path(doc.work).replace("/", "\\")], "ok", 10000)
 
 
 func toast_actions(text: String, kind := "", ms := 3200, _actions: Array = []) -> Control:
@@ -370,17 +493,42 @@ func _preload_thumbs() -> void:
 	thumbs.preload_all(list)
 
 
-# ================================================================ the only hotkeys: Ctrl+S save, Ctrl+Q quit
+# ================================================================ hotkeys
 func _input(ev: InputEvent) -> void:
 	if not visible or ed == null:
 		return
 	var ke := ev as InputEventKey
-	if ke == null or not ke.pressed or ke.echo or not (ke.ctrl_pressed or ke.meta_pressed):
+	if ke == null or not ke.pressed:
+		return
+	if get_viewport().gui_get_focus_owner() is LineEdit:
+		return   # typing in the Asset Browser search
+	if (ke.keycode == KEY_DELETE or ke.keycode == KEY_BACKSPACE) and not ke.echo and not ke.ctrl_pressed:
+		if not ed.sel.is_empty():
+			if ed.movable_sel().is_empty() and ed.sel.any(func(i): return ed.is_map_protected(int(i))):
+				toast("That's one of the game's own objects. Turn off \"Map objects locked\" (top bar) to change it.", "warn")
+			else:
+				ed.delete_sel(true)
+			get_viewport().set_input_as_handled()
+		return
+	if not (ke.ctrl_pressed or ke.meta_pressed):
 		return
 	match ke.keycode:
+		KEY_Z:
+			if ke.shift_pressed:
+				do_redo()
+			else:
+				do_undo()
+			get_viewport().set_input_as_handled()
+		KEY_Y:
+			do_redo()
+			get_viewport().set_input_as_handled()
 		KEY_S:
-			if ops.save_now():
-				print("[TURF ok] Saved %s" % doc.work)
+			if not ke.echo:
+				do_save()
+			get_viewport().set_input_as_handled()
+		KEY_B:
+			if not ke.echo:
+				do_build()
 			get_viewport().set_input_as_handled()
 		KEY_Q:
 			get_viewport().set_input_as_handled()

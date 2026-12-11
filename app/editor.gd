@@ -486,7 +486,14 @@ func unlock_slots(list: Array) -> void:
 
 
 func movable_sel() -> Array:
-	return sel.filter(func(i): return doc.movable(i) and not is_user_locked(int(i)))
+	return sel.filter(func(i): return doc.movable(i) and not is_user_locked(int(i)) and not is_map_protected(int(i)))
+
+
+## In a map area the game's own placements stay put (no drag, nudge, turn or delete) until the
+## editor's "Map objects" lock is turned off. Props you add are always free to edit.
+var protect_map := true
+func is_map_protected(i: int) -> bool:
+	return protect_map and doc.kind == "area" and i >= 0 and i < doc.n and not doc.is_added(i)
 
 
 # ---------------------------------------------------------------- undo / redo

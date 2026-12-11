@@ -157,7 +157,39 @@ func open_dir(dir: String) -> String:
 			best = i
 	if best > 0:
 		rooms[best]["label"] = "Main hall"
+	if kind == "area":
+		ensure_area_spares()
 	return ""
+
+
+## An area holds only the game's own placements, so a new prop had no slot to go into ("No free slots
+## left"). Areas get AREA_SPARES empty "sky_spare" slots appended to interior.json (never in the game file):
+## Build writes what is put in them to spawns.json for the mod to spawn. Topped up on every open.
+const AREA_SPARES := 256
+func ensure_area_spares() -> void:
+	for i in n:
+		if str(slots[i].model) == "sky_spare" and not edits.has(i):
+			edits[i] = {"hidden": true}
+	var need := AREA_SPARES - spares().size()
+	if need <= 0:
+		return
+	var center: Array = source.get("center", [0.0, 0.0, 0.0])
+	var at := [float(center[0]), float(center[1]), float(center[2]) if center.size() > 2 else 0.0]
+	for k in need:
+		slots.append({"slot": slots.size(), "model": "sky_spare", "position": at.duplicate(),
+				"rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0], "room": 0, "spare": true})
+		edits[slots.size() - 1] = {"hidden": true}
+	n = slots.size()
+	var f := work.path_join("interior.json")
+	var it = read_json(f)
+	if typeof(it) == TYPE_DICTIONARY:
+		it["slots"] = slots
+		write_json(f, it)
+
+
+## A slot the area added for new props (not one of the game's own placements).
+func is_added(i: int) -> bool:
+	return str(slots[i].get("resource", "")) == ""
 
 
 ## A room file read so a damaged one never costs work: when it doesn't parse, it's set aside in
