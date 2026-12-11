@@ -204,7 +204,7 @@ static func build(game: String, out_path: String, quick_dir := "", full_dir := "
 				bytes = _blank_machine(bytes)
 			_add(zp, str(pair[1]) + name, bytes)
 	var area := AreaIndex.cache_dir()
-	for name in ["blocks.json", "archetypes.json", "names.json", "model_ids.json"]:
+	for name in ["blocks.json", "archetypes.json", "archetype_boxes.json", "names.json", "model_ids.json"]:
 		var bytes := FileAccess.get_file_as_bytes(area.path_join(name))
 		if name == "model_ids.json":
 			var ids = JSON.parse_string(bytes.get_string_from_utf8())

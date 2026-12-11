@@ -20,6 +20,8 @@ const CELL := 512.0
 const ARCHETYPE := 0x82D6FC83
 const F_BS_CENTRE := 0xD61872FF
 const F_BS_RADIUS := 0x82E8C5DE
+const F_BB_MIN := 0xD9EF8236
+const F_BB_MAX := 0xE78AA618
 const F_ARCH_NAME := 0xE6E17F14
 ## Footprint radius when a model's definition lives outside the map blocks (the prop archives). Props are small.
 const PROP_RADIUS := 1.0
@@ -189,10 +191,10 @@ static func _ensure_index(progress: Callable) -> String:
 	if str(t.sixng) == "":
 		return "Couldn't find sixng.exe. It belongs next to TURF.exe."
 	if cache_ready():
-		return ""
+		return _ensure_boxes(t, progress)
 	## The index that ships with T.U.R.F., when it was built from this game build: seconds, not minutes.
 	if IndexPack.install_area(str(t.game), progress) and cache_ready():
-		return ""
+		return _ensure_boxes(t, progress)
 	var err := ensure_sixng_index(t, progress)
 	if err == "":
 		err = ensure_full_index(t, progress)
@@ -222,6 +224,7 @@ static func _ensure_index(progress: Callable) -> String:
 	var cells := {}
 	var need := {}
 	var arch := {}
+	var boxes := {}
 	var total := 0
 	var chunk := 2500
 	var i := 0
@@ -239,7 +242,7 @@ static func _ensure_index(progress: Callable) -> String:
 			return str(files.error)
 		for id in files:
 			var data := FileAccess.get_file_as_bytes(str(files[id]))
-			total += _scan_file(str(id), data, map_ids.has(id), def_ids.has(id), cells, need, arch)
+			total += _scan_file(str(id), data, map_ids.has(id), def_ids.has(id), cells, need, arch, boxes)
 		_remove_dir(tmp)
 		_remove_dir(tmp + "-again")
 		var wrote := _flush_cells(cells)
@@ -263,6 +266,7 @@ static func _ensure_index(progress: Callable) -> String:
 		if arch.has(h):
 			radii[str(h)] = snappedf(float(arch[h]), 0.01)
 	RoomDoc.write_json(cache_dir().path_join("archetypes.json"), radii)
+	_write_boxes(boxes, need)
 	_radius_cache = {}
 	_xy_cache = {}
 	var names := _sixng_names(t, need)
@@ -291,6 +295,93 @@ static func _ensure_index(progress: Callable) -> String:
 
 ## Which metadata resources hold placements (map files) and which hold model definitions.
 ## Interior room lists (they carry STRUCT_INTERIOR_LIST) are in the interior's own space, not the world's: skipped.
+static func boxes_path() -> String:
+	return cache_dir().path_join("archetype_boxes.json")
+
+
+static func _write_boxes(boxes: Dictionary, need: Dictionary) -> void:
+	var out := {}
+	for h in need:
+		if boxes.has(h):
+			var b: Array = boxes[h]
+			out[str(h)] = b.map(func(v): return snappedf(float(v), 0.01))
+	RoomDoc.write_json(boxes_path(), out)
+	_box_cache = {}
+
+
+## Each model's own bounding box, for the area test. An index made before boxes were kept gets them
+## here once: only the model definition files are read (about a minute), the placements stay as they are.
+static func _ensure_boxes(t: Dictionary, progress: Callable) -> String:
+	if FileAccess.file_exists(boxes_path()) and FileAccess.get_file_as_bytes(boxes_path()).size() > 2:
+		return ""
+	if progress.is_valid():
+		progress.call("Reading model sizes (once, about a minute)…", 0, 0)
+	var picks := _pick_files(t)
+	if picks.has("error"):
+		return ""  # the radius test still works
+	var ids: Array = picks.defs.keys()
+	var need := {}
+	var raw = RoomDoc.read_json(cache_dir().path_join("archetypes.json"), {})
+	if typeof(raw) == TYPE_DICTIONARY:
+		for k in raw:
+			need[int(k)] = true
+	var boxes := {}
+	var arch := {}
+	var i := 0
+	while i < ids.size():
+		if progress.is_valid():
+			progress.call("Reading model sizes: %d of %d files…" % [i, ids.size()], i, ids.size())
+		var tmp := cache_dir().path_join("raw-tmp").path_join("boxes-%d" % i)
+		var files := _extract_raw(t, ids.slice(i, i + 2500), tmp)
+		for id in files:
+			if str(id) == "error":
+				continue
+			var data := FileAccess.get_file_as_bytes(str(files[id]))
+			if data.size() < 0x50 or data.slice(0x10, 0x15).get_string_from_ascii() != "0DRPz":
+				continue
+			var meta := RoomBuild.Meta.new(data)
+			if not meta.ok():
+				continue
+			meta.parse()
+			if meta.structs.has(ARCHETYPE):
+				_read_archetypes(meta, arch, boxes)
+		_remove_dir(tmp)
+		i += 2500
+	_remove_dir(cache_dir().path_join("raw-tmp"))
+	if boxes.is_empty():
+		return ""
+	_write_boxes(boxes, need)
+	return ""
+
+
+static var _box_cache := {}
+
+
+## The model's box placed in the world, as an x/y rect: [min x, min y, max x, max y]. Empty when the box is unknown.
+static func placed_rect(arch: int, position: Array, rotation: Array, scale: Array) -> Array:
+	if _box_cache.is_empty():
+		var raw = RoomDoc.read_json(boxes_path(), {})
+		if typeof(raw) == TYPE_DICTIONARY:
+			for k in raw:
+				_box_cache[int(k)] = raw[k]
+		_box_cache[-1] = []
+	var b: Array = _box_cache.get(arch, [])
+	if b.size() != 6:
+		return []
+	var q := RoomDoc.to_world_q(rotation)
+	var sxy := float(scale[0]) if scale.size() > 0 else 1.0
+	var sz := float(scale[1]) if scale.size() > 1 else 1.0
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for c in 8:
+		var v := Vector3(b[3] if c & 1 else b[0], b[4] if c & 2 else b[1], b[5] if c & 4 else b[2])
+		v = q * Vector3(v.x * sxy, v.y * sxy, v.z * sz)
+		lo = Vector2(minf(lo.x, v.x), minf(lo.y, v.y))
+		hi = Vector2(maxf(hi.x, v.x), maxf(hi.y, v.y))
+	var p := Vector2(float(position[0]), float(position[1]))
+	return [p.x + lo.x, p.y + lo.y, p.x + hi.x, p.y + hi.y]
+
+
 static func _pick_files(t: Dictionary) -> Dictionary:
 	var scan := cache_dir().path_join("scan")
 	_remove_dir(scan)
@@ -387,7 +478,7 @@ static func _flush_cells(cells: Dictionary) -> String:
 
 ## One extracted resource: its model definitions (footprints) and, for a map file, its placements.
 ## Returns how many placements it added.
-static func _scan_file(id: String, data: PackedByteArray, is_map: bool, is_defs: bool, cells: Dictionary, need: Dictionary, arch: Dictionary) -> int:
+static func _scan_file(id: String, data: PackedByteArray, is_map: bool, is_defs: bool, cells: Dictionary, need: Dictionary, arch: Dictionary, boxes := {}) -> int:
 	if data.size() < 0x50 or data.slice(0x10, 0x15).get_string_from_ascii() != "0DRPz":
 		return 0
 	var meta := RoomBuild.Meta.new(data)
@@ -395,7 +486,7 @@ static func _scan_file(id: String, data: PackedByteArray, is_map: bool, is_defs:
 		return 0
 	meta.parse()
 	if is_defs and meta.structs.has(ARCHETYPE):
-		_read_archetypes(meta, arch)
+		_read_archetypes(meta, arch, boxes)
 	if not is_map:
 		return 0
 	var records: Array = []
@@ -431,14 +522,33 @@ static func _scan_file(id: String, data: PackedByteArray, is_map: bool, is_defs:
 
 
 ## Each model's footprint: the distance from its pivot to the far side of its bounding sphere, in metres.
-static func _read_archetypes(meta: RoomBuild.Meta, arch: Dictionary) -> void:
+static func _read_archetypes(meta: RoomBuild.Meta, arch: Dictionary, boxes := {}) -> void:
 	var name_m := meta.member(ARCHETYPE, F_ARCH_NAME)
 	var c_m := meta.member(ARCHETYPE, F_BS_CENTRE)
 	var r_m := meta.member(ARCHETYPE, F_BS_RADIUS)
 	if name_m < 0 or c_m < 0 or r_m < 0:
 		return
+	var lo_m := meta.member(ARCHETYPE, F_BB_MIN)
+	var hi_m := meta.member(ARCHETYPE, F_BB_MAX)
 	for o in meta.objects(ARCHETYPE):
 		var h := meta.u32(o + name_m)
+		if lo_m >= 0 and hi_m >= 0:
+			var b := []
+			for k in 3:
+				b.append(meta.d.decode_float(o + lo_m + 4 * k))
+			for k in 3:
+				b.append(meta.d.decode_float(o + hi_m + 4 * k))
+			var good := true
+			for k in 3:
+				if not is_finite(b[k]) or not is_finite(b[k + 3]) or b[k] > b[k + 3] or b[k + 3] - b[k] > 5000.0:
+					good = false
+			if good:
+				if boxes.has(h):
+					var a: Array = boxes[h]
+					for k in 3:
+						b[k] = minf(b[k], a[k])
+						b[k + 3] = maxf(b[k + 3], a[k + 3])
+				boxes[h] = b
 		var c := Vector2(meta.d.decode_float(o + c_m), meta.d.decode_float(o + c_m + 4))
 		var r := c.length() + meta.d.decode_float(o + r_m)
 		if is_finite(r) and r > 0.0 and r < 5000.0:
@@ -621,10 +731,19 @@ static func _load_block_pass(name: String, out: Array, names: Dictionary, center
 			## A square test keeps whole ground tiles in a block, where a circle test left a cross.
 			var p: Array = rec.position
 			var reach := radius
+			var r: Array = []
 			if str(rec.kind) == "entity":
 				var sc: Array = rec.scale
+				## The model's real box, turned the way it is placed. A long bridge or road strip has a huge
+				## bounding radius, so the radius test pulled it in from far outside the square.
+				r = placed_rect(arch, p, rec.rotation, sc)
 				reach += footprint(arch) * maxf(absf(float(sc[0])), absf(float(sc[1])))
-			if absf(float(p[0]) - center.x) > reach or absf(float(p[1]) - center.y) > reach:
+			var outside := false
+			if r.size() == 4:
+				outside = r[2] < center.x - radius or r[0] > center.x + radius or r[3] < center.y - radius or r[1] > center.y + radius
+			else:
+				outside = absf(float(p[0]) - center.x) > reach or absf(float(p[1]) - center.y) > reach
+			if outside:
 				if str(rec.kind) == "entity":
 					rec["archetype"] = arch
 					rec["model"] = str(names.get(arch, "unk_%08x" % arch))
@@ -836,7 +955,7 @@ static func existing_area(center: Array, radius: float, slack := 3.0) -> String:
 		if typeof(src) != TYPE_DICTIONARY or str(src.get("kind", "")) != "area":
 			continue
 		var c: Array = src.get("center", [])
-		if c.size() < 2 or int(src.get("version", 1)) < 4 or not is_equal_approx(float(src.get("radius", -1.0)), radius):
+		if c.size() < 2 or int(src.get("version", 1)) < 5 or not is_equal_approx(float(src.get("radius", -1.0)), radius):
 			continue
 		if Vector2(float(c[0]), float(c[1])).distance_to(Vector2(float(center[0]), float(center[1]))) <= slack:
 			return dir
@@ -1022,7 +1141,7 @@ static func _write_room(picked: Array, center: Array, radius: float, dest: Strin
 	}
 	var source := {
 		"kind": "area",
-		"version": 4,  # 4: building parts load together; 3: square area (2 was a circle)
+		"version": 5,  # 5: real model boxes; 4: building parts load together; 3: square area (2 was a circle)
 		"title": title,
 		"center": center,
 		"radius": radius,
