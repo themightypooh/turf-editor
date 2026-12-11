@@ -405,75 +405,128 @@ fn point_triangle(p: Point, [a, b, c]: [Point; 3]) -> f64 {
 /// at `cap` (a face with nothing of `to` within `cap` counts as `cap`, which
 /// is how a deleted part shows up).
 pub(super) fn strays(from: &[[Point; 3]], to: &[[Point; 3]], cap: f64) -> Vec<f64> {
-    // Cells of a quarter of the cap, searched ring by ring outward from the
-    // point's own cell. Every face is listed in each cell its box touches, so
-    // a face not yet seen has its nearest point outside the block searched so
-    // far: the search stops once the best is nearer than that block's edge.
-    // Same answers as scanning every face within the cap, without the
-    // thousands of faces a dense model packs into a cap-sized neighbourhood.
-    const SPLIT: i64 = 4;
-    let cell = (cap / SPLIT as f64).max(1e-3);
-    let key = |p: Point| p.map(|v| (v / cell).floor() as i64);
-    let mut grid: FxMap<[i64; 3], Vec<u32>> = FxMap::default();
-    for (i, t) in to.iter().enumerate() {
-        let lo = key(std::array::from_fn(|k| t[0][k].min(t[1][k]).min(t[2][k])));
-        let hi = key(std::array::from_fn(|k| t[0][k].max(t[1][k]).max(t[2][k])));
-        for x in lo[0]..=hi[0] {
-            for y in lo[1]..=hi[1] {
-                for z in lo[2]..=hi[2] {
-                    grid.entry([x, y, z]).or_default().push(i as u32);
+    // A bounding-box tree over `to`, searched nearest box first and pruned
+    // by box distance: the exact nearest face (or `cap`), in about log time
+    // however densely a model packs its faces. Serial on purpose: callers run
+    // inside the sweep's parallel bakes and keep per-bake state in thread
+    // locals, which a nested parallel loop would let another bake's work
+    // interleave with (it panicked on a borrowed RefCell).
+    let tree = Tree::new(to);
+    let near = |t: &[Point; 3]| -> [f64; 4] {
+        let centre: Point = std::array::from_fn(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0);
+        [t[0], t[1], t[2], centre].map(|p| tree.nearest(p, to, cap))
+    };
+    from.iter().flat_map(near).collect()
+}
+
+/// Bounding-box tree over triangles: nodes in build order, leaves own a run
+/// of `order`.
+struct Tree {
+    nodes: Vec<TreeNode>,
+    order: Vec<u32>,
+}
+
+struct TreeNode {
+    lo: Point,
+    hi: Point,
+    /// Leaf: first index into `order` and count. Inner: count 0, children
+    /// at `start` and `start + 1`.
+    start: u32,
+    count: u32,
+}
+
+impl Tree {
+    const LEAF: usize = 4;
+
+    fn new(tris: &[[Point; 3]]) -> Tree {
+        let mut order: Vec<u32> = (0..tris.len() as u32).collect();
+        let centres: Vec<Point> = tris.iter().map(|t| std::array::from_fn(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0)).collect();
+        let mut nodes = Vec::with_capacity(tris.len() / 2 + 1);
+        if tris.is_empty() {
+            return Tree { nodes, order };
+        }
+        let bound = |run: &[u32]| {
+            let mut lo = [f64::INFINITY; 3];
+            let mut hi = [f64::NEG_INFINITY; 3];
+            for &i in run {
+                for c in &tris[i as usize] {
+                    for k in 0..3 {
+                        lo[k] = lo[k].min(c[k]);
+                        hi[k] = hi[k].max(c[k]);
+                    }
                 }
+            }
+            (lo, hi)
+        };
+        let (lo, hi) = bound(&order);
+        nodes.push(TreeNode { lo, hi, start: 0, count: tris.len() as u32 });
+        let mut todo = vec![0usize];
+        while let Some(n) = todo.pop() {
+            let (start, count) = (nodes[n].start as usize, nodes[n].count as usize);
+            if count <= Self::LEAF {
+                continue;
+            }
+            let run = &mut order[start..start + count];
+            let mut clo = [f64::INFINITY; 3];
+            let mut chi = [f64::NEG_INFINITY; 3];
+            for &i in run.iter() {
+                for k in 0..3 {
+                    clo[k] = clo[k].min(centres[i as usize][k]);
+                    chi[k] = chi[k].max(centres[i as usize][k]);
+                }
+            }
+            let axis = (0..3).max_by(|&a, &b| (chi[a] - clo[a]).total_cmp(&(chi[b] - clo[b]))).unwrap_or(0);
+            let half = count / 2;
+            run.select_nth_unstable_by(half, |&a, &b| centres[a as usize][axis].total_cmp(&centres[b as usize][axis]));
+            let first = nodes.len();
+            for (s, c) in [(start, half), (start + half, count - half)] {
+                let (lo, hi) = bound(&order[s..s + c]);
+                nodes.push(TreeNode { lo, hi, start: s as u32, count: c as u32 });
+                todo.push(nodes.len() - 1);
+            }
+            nodes[n].start = first as u32;
+            nodes[n].count = 0;
+        }
+        Tree { nodes, order }
+    }
+
+    fn gap(node: &TreeNode, p: Point) -> f64 {
+        let d: Point = std::array::from_fn(|k| (node.lo[k] - p[k]).max(p[k] - node.hi[k]).max(0.0));
+        len(d)
+    }
+
+    /// Distance from `p` to the nearest triangle, at most `cap`.
+    fn nearest(&self, p: Point, tris: &[[Point; 3]], cap: f64) -> f64 {
+        let mut best = cap;
+        if self.nodes.is_empty() {
+            return best;
+        }
+        let mut stack: Vec<(u32, f64)> = Vec::with_capacity(64);
+        stack.push((0, Self::gap(&self.nodes[0], p)));
+        while let Some((n, gap)) = stack.pop() {
+            if gap >= best {
+                continue;
+            }
+            let node = &self.nodes[n as usize];
+            if node.count > 0 {
+                for &i in &self.order[node.start as usize..(node.start + node.count) as usize] {
+                    best = best.min(point_triangle(p, tris[i as usize]));
+                }
+                continue;
+            }
+            let (a, b) = (node.start, node.start + 1);
+            let (ga, gb) = (Self::gap(&self.nodes[a as usize], p), Self::gap(&self.nodes[b as usize], p));
+            // Nearer child last, so it is searched first.
+            if ga <= gb {
+                stack.push((b, gb));
+                stack.push((a, ga));
+            } else {
+                stack.push((a, ga));
+                stack.push((b, gb));
             }
         }
+        best
     }
-    // Each face's four distances are independent: big models spread over
-    // all cores, each worker with its own seen stamps.
-    use rayon::prelude::*;
-    let near = |(seen, stamp): &mut (Vec<u32>, u32), t: &[Point; 3]| -> [f64; 4] {
-        let centre: Point = std::array::from_fn(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0);
-        [t[0], t[1], t[2], centre].map(|p| {
-            let k = key(p);
-            let mut best = cap;
-            *stamp += 1;
-            let stamp = *stamp;
-            for r in 0..=SPLIT {
-                if r >= 1 {
-                    let edge = (0..3).map(|a| {
-                        let lo = (k[a] - (r - 1)) as f64 * cell;
-                        let hi = (k[a] + r) as f64 * cell;
-                        (p[a] - lo).min(hi - p[a])
-                    }).fold(f64::INFINITY, f64::min);
-                    if best <= edge {
-                        break;
-                    }
-                }
-                for x in k[0] - r..=k[0] + r {
-                    for y in k[1] - r..=k[1] + r {
-                        for z in k[2] - r..=k[2] + r {
-                            if (x - k[0]).abs().max((y - k[1]).abs()).max((z - k[2]).abs()) != r {
-                                continue;
-                            }
-                            for &i in grid.get(&[x, y, z]).map(Vec::as_slice).unwrap_or_default() {
-                                if seen[i as usize] != stamp {
-                                    seen[i as usize] = stamp;
-                                    best = best.min(point_triangle(p, to[i as usize]));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            best
-        })
-    };
-    let fresh = || (vec![0u32; to.len()], 0u32);
-    let per_face: Vec<[f64; 4]> = if from.len() < 4096 {
-        let mut state = fresh();
-        from.iter().map(|t| near(&mut state, t)).collect()
-    } else {
-        from.par_iter().map_init(fresh, near).collect()
-    };
-    per_face.into_iter().flatten().collect()
 }
 
 #[cfg(test)]
