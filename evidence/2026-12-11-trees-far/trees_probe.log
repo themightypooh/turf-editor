@@ -1,0 +1,31 @@
+SHOT park_z1.5 settled=true
+FOLIAGE park_z1.5 tris=3192798 close=0 mid=6 far=39 drawn=[261, 11, 36] with_trees=[0, 11, 34] should_have=[0, 11, 34]
+FORM 0 veg_tree_palm_coconut_lrg_01 tris=7726/2974/62
+FORM 1 veg_tree_palm_royal_med_01 tris=8207/3018/62
+FORM 2 veg_tree_palm_sabal_med_01 tris=8245/2908/62
+FORM 3 veg_tree_palm_areca_grp_lrg_01 tris=10024/2959/62
+FORM 4 veg_tree_palm_date_med_01 tris=10003/2942/62
+FORM 5 veg_tree_palm_travellers_med_01 tris=5064/2843/62
+FORM 6 veg_tree_red_mangrove_med_01 tris=8074/3049/62
+FORM 7 veg_tree_black_mangrove_med_01 tris=9011/2903/62
+FORM 8 veg_tree_button_mangrove_med_01 tris=3208/2348/62
+FORM 9 veg_tree_seagrape_med_01 tris=3912/2411/62
+FORM 10 veg_tree_maple_med_01 tris=8347/2901/62
+FORM 11 veg_tree_live_oak_med_01 tris=10002/2902/62
+FORM 12 veg_tree_poinciana_med_01 tris=8225/2900/62
+FORM 13 veg_tree_orange_med_01 tris=7231/2762/62
+FORM 14 veg_tree_pine_slash_lrg_01 tris=8192/2901/62
+FORM 15 veg_tree_baldcypress_med_01 tris=5095/2906/62
+FORM 16 veg_tree_pine_australian_med_01 tris=9823/2908/62
+FORM 17 veg_bush_wax_myrtle_med_01 tris=2260/1886/62
+FORM 18 veg_tree_bamboo_med_01 tris=5347/2907/62
+FORM 19 veg_tree_dracaena_lrg_01 tris=3684/2633/62
+FORM 20 veg_tree_banana_lrg_01 tris=6003/2232/62
+COUNT park_z1.5 foliage_mmi=433 instances=17494 canopy=15329 shown=17494 all_at_far_tris=1084628 far_density=1.000
+SHOT park_z3 settled=true
+FOLIAGE park_z3 tris=1839370 close=1 mid=0 far=30 drawn=[262, 11, 20] with_trees=[0, 11, 20] should_have=[0, 11, 20]
+COUNT park_z3 foliage_mmi=281 instances=13159 canopy=11523 shown=13159 all_at_far_tris=815858 far_density=1.000
+SHOT shell_z1 settled=true
+FOLIAGE shell_z1 tris=2807165 close=0 mid=3 far=36 drawn=[260, 13, 44] with_trees=[0, 9, 30] should_have=[0, 9, 30]
+COUNT shell_z1 foliage_mmi=382 instances=14959 canopy=13177 shown=14959 all_at_far_tris=927458 far_density=1.000
+TREES DONE
