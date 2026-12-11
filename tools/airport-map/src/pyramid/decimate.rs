@@ -186,20 +186,62 @@ pub(super) fn simplify(pos: &[Point], tris: &[[u32; 3]], fixed: &[bool], slender
     // first), then take them in order, each corner at most once a pass, so
     // every cost taken is exact for the quadrics it was ranked with. A sort
     // per pass is far kinder to the cache than a heap of stale entries.
+    //
+    // Only the first pass ranks the whole model. A collapse u -> v changes
+    // only v's quadric and the faces around v, so every test on an edge
+    // (cost, fan size, link, folds, thin-part axis) can only change if one
+    // of its faces has a corner in v's ring. Later passes rank just the
+    // edges of faces with such a corner: the same collapses in the same
+    // order as ranking everything, without rescanning the whole model each
+    // pass (that was quadratic: a big model's long tail of a few collapses
+    // a pass ran for hours).
     let mut mark = vec![0u32; n];
     let mut epoch = 0u32;
     let mut touched = vec![0u32; n];
     let mut pass = 0u32;
     let mut candidates: Vec<(u64, u64, u32, u32)> = Vec::new();
+    let mut dirty: Vec<u32> = (0..n as u32).collect();
+    let mut dirty_mark = vec![0u32; n];
+    let mut face_mark = vec![0u32; faces.len()];
+    let mut ranked: Vec<u32> = Vec::new();
+    let mut took: Vec<u32> = Vec::new();
+    let started = std::time::Instant::now();
+    let mut said = 0u64;
     loop {
         pass += 1;
+        let secs = started.elapsed().as_secs();
+        if secs >= said + 5 {
+            said = secs;
+            let left = alive.iter().filter(|&&a| a).count();
+            let widest = around.iter().map(Vec::len).max().unwrap_or(0);
+            println!("DECIMATE PROGRESS {secs} s: {} faces, pass {pass}, {left} alive, last pass ranked {} took {}, widest fan {widest}", tris.len(), candidates.len(), took.len());
+        }
         candidates.clear();
-        for (f, t) in faces.iter().enumerate() {
-            if !alive[f] {
+        ranked.clear();
+        for &w in &dirty {
+            // A hub wider than the fan limit can never take a collapse, and
+            // any change to its faces' other edges also marks their corners
+            // dirty, so its (possibly thousands of) faces need no ranking.
+            if around[w as usize].len() > MAX_FAN + 2 {
+                continue;
+            }
+            for &f in &around[w as usize] {
+                if face_mark[f as usize] != pass {
+                    face_mark[f as usize] = pass;
+                    ranked.push(f);
+                }
+            }
+        }
+        for &f in &ranked {
+            let t = faces[f as usize];
+            if !alive[f as usize] {
                 continue;
             }
             for k in 0..3 {
                 let (a, b) = (t[k], t[(k + 1) % 3]);
+                if around[a as usize].len() + around[b as usize].len() > MAX_FAN + 2 {
+                    continue;
+                }
                 for (from, to) in [(a, b), (b, a)] {
                     if !movable(&pinned, &guarded, &around, &faces, from, to) {
                         continue;
@@ -218,10 +260,13 @@ pub(super) fn simplify(pos: &[Point], tris: &[[u32; 3]], fixed: &[bool], slender
             break;
         }
         candidates.sort_unstable();
-        let mut collapsed = 0usize;
+        took.clear();
         for &(_, _, from, to) in &candidates {
             let (u, v) = (from as usize, to as usize);
+            // Cheap tests first: the fan limit below can never pass when the
+            // two fans already exceed it by more than the two shared faces.
             if touched[u] == pass || touched[v] == pass || around[u].is_empty()
+                || around[u].len() + around[v].len() > MAX_FAN + 2
                 || !movable(&pinned, &guarded, &around, &faces, from, to) {
                 continue;
             }
@@ -293,10 +338,24 @@ pub(super) fn simplify(pos: &[Point], tris: &[[u32; 3]], fixed: &[bool], slender
             add(&mut quadric[v], &qu);
             touched[u] = pass;
             touched[v] = pass;
-            collapsed += 1;
+            took.push(v as u32);
         }
+        let collapsed = took.len();
         if collapsed == 0 {
             break;
+        }
+        // Next pass: every corner of a face around a corner that took a
+        // collapse this pass.
+        dirty.clear();
+        for &v in &took {
+            for &f in &around[v as usize] {
+                for &w in &faces[f as usize] {
+                    if dirty_mark[w as usize] != pass {
+                        dirty_mark[w as usize] = pass;
+                        dirty.push(w);
+                    }
+                }
+            }
         }
     }
     faces.iter().enumerate().filter(|(f, _)| alive[*f]).map(|(f, t)| (f as u32, *t)).collect()
@@ -346,7 +405,14 @@ fn point_triangle(p: Point, [a, b, c]: [Point; 3]) -> f64 {
 /// at `cap` (a face with nothing of `to` within `cap` counts as `cap`, which
 /// is how a deleted part shows up).
 pub(super) fn strays(from: &[[Point; 3]], to: &[[Point; 3]], cap: f64) -> Vec<f64> {
-    let cell = cap.max(1e-3);
+    // Cells of a quarter of the cap, searched ring by ring outward from the
+    // point's own cell. Every face is listed in each cell its box touches, so
+    // a face not yet seen has its nearest point outside the block searched so
+    // far: the search stops once the best is nearer than that block's edge.
+    // Same answers as scanning every face within the cap, without the
+    // thousands of faces a dense model packs into a cap-sized neighbourhood.
+    const SPLIT: i64 = 4;
+    let cell = (cap / SPLIT as f64).max(1e-3);
     let key = |p: Point| p.map(|v| (v / cell).floor() as i64);
     let mut grid: FxMap<[i64; 3], Vec<u32>> = FxMap::default();
     for (i, t) in to.iter().enumerate() {
@@ -360,30 +426,54 @@ pub(super) fn strays(from: &[[Point; 3]], to: &[[Point; 3]], cap: f64) -> Vec<f6
             }
         }
     }
-    let mut out = Vec::with_capacity(from.len() * 4);
-    let mut seen: Vec<u32> = Vec::new();
-    for t in from {
+    // Each face's four distances are independent: big models spread over
+    // all cores, each worker with its own seen stamps.
+    use rayon::prelude::*;
+    let near = |(seen, stamp): &mut (Vec<u32>, u32), t: &[Point; 3]| -> [f64; 4] {
         let centre: Point = std::array::from_fn(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0);
-        for p in [t[0], t[1], t[2], centre] {
+        [t[0], t[1], t[2], centre].map(|p| {
             let k = key(p);
             let mut best = cap;
-            seen.clear();
-            for x in k[0] - 1..=k[0] + 1 {
-                for y in k[1] - 1..=k[1] + 1 {
-                    for z in k[2] - 1..=k[2] + 1 {
-                        for &i in grid.get(&[x, y, z]).map(Vec::as_slice).unwrap_or_default() {
-                            if !seen.contains(&i) {
-                                seen.push(i);
-                                best = best.min(point_triangle(p, to[i as usize]));
+            *stamp += 1;
+            let stamp = *stamp;
+            for r in 0..=SPLIT {
+                if r >= 1 {
+                    let edge = (0..3).map(|a| {
+                        let lo = (k[a] - (r - 1)) as f64 * cell;
+                        let hi = (k[a] + r) as f64 * cell;
+                        (p[a] - lo).min(hi - p[a])
+                    }).fold(f64::INFINITY, f64::min);
+                    if best <= edge {
+                        break;
+                    }
+                }
+                for x in k[0] - r..=k[0] + r {
+                    for y in k[1] - r..=k[1] + r {
+                        for z in k[2] - r..=k[2] + r {
+                            if (x - k[0]).abs().max((y - k[1]).abs()).max((z - k[2]).abs()) != r {
+                                continue;
+                            }
+                            for &i in grid.get(&[x, y, z]).map(Vec::as_slice).unwrap_or_default() {
+                                if seen[i as usize] != stamp {
+                                    seen[i as usize] = stamp;
+                                    best = best.min(point_triangle(p, to[i as usize]));
+                                }
                             }
                         }
                     }
                 }
             }
-            out.push(best);
-        }
-    }
-    out
+            best
+        })
+    };
+    let fresh = || (vec![0u32; to.len()], 0u32);
+    let per_face: Vec<[f64; 4]> = if from.len() < 4096 {
+        let mut state = fresh();
+        from.iter().map(|t| near(&mut state, t)).collect()
+    } else {
+        from.par_iter().map_init(fresh, near).collect()
+    };
+    per_face.into_iter().flatten().collect()
 }
 
 #[cfg(test)]

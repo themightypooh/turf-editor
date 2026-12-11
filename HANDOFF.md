@@ -2,6 +2,7 @@
 ## Task / goal
 Clean rebuild of the 3D island map, steps 1-6: 1 stream gate, 2 repull absent resources + props P2/P7, 3 look (grey clay, glass, ground P1, P3/P4 walls, P6 roads), 4 rip-out list, 5 full bake + gate, 6 deliver (exe path, what to zoom/click, screenshots incl. P1-P7 re-shots in `deliver\map3d-island`, honest flaw list). Never declare done before Po has looked.
 ## State
+- 2026-12-10 ~21:15 NOW (Opus, retopo round = evidence/2026-12-11-retopo/PEEPOP-PROMPT.md): Part 1b sweep hung on tile 2_32_62 ratio 0.25. REAL cause = the sweep's fidelity check `strays()` (decimate.rs): its per-point duplicate check was a linear `seen.contains` over every face in 27 cap-sized cells, quadratic on dense models; it ran forever. Fixed (commit "Sweep: fix the fidelity-check hang"): stamp array, quarter-cap cells searched ring by ring with an exact stop, rayon for big models; plus decimate dirty-set passes and fan prechecks. Proof: tile 2_32_62 all 4 ratios in 36 s total (was infinite; 143 s before the ring stop), fidelity numbers identical to the slow run (lost max 2.000/0.235/0.235/0.300 m); cargo test 52/0/4. Log lines: `BAKE TIME ... measure X s, decimate Y s`, `DECIMATE SLOW`, `DECIMATE PROGRESS`. Full Part 1b sweep started in background -> `AIScratch\turf-editor\retopo\sweep\`.
 - DONE step 0: exe probe hook. `TURF.exe -- --turf-probe <abs.gd> [args] [--turf-probe-timeout s]`; the probe's `run(main,args)` returns the exit code; the watchdog exits 124.
 - DONE step 1 (local commits dcb2383, 3751511, d473cb0): quadtree stream with prefetch, 0.5 s dither cross-fade, double-sided skirts, loading screen preloads 40M tris; shadows fade in from zoom 1 to 2 and are off in the overview (Po: "much better").
 - DONE steps 2-3 (commit 2916470, details in `HANDOFF-MAP-PLAN-2026-12-10.md` "Execution"): ingest 23,036/23,055 found, prop filter reach >= 0.75 m, region rebake 716 MB, all-grey clay #C8C4B8, glass 3 variants (Po to pick; `step3\glass_variants_side_by_side.png`). Ground 8 px/m and P6 NOT landed (report-only). Outskirts = only coarse L0 nodes baked there; full bake is the fix.
@@ -21,7 +22,7 @@ Clean rebuild of the 3D island map, steps 1-6: 1 stream gate, 2 repull absent re
 ## Proof (step1-h gate: exe, 5 reps, zoom path + cold z8 jump)
 hole_frames 0, settle_px 0, open_px 0, pops 0, fallback_frames 0, unsettled 0; p95 ~17 ms (out_overview 21.4); load 4.8 s; 466/466 nodes resident; 39,236,692 tris; VRAM 4668 MB; cold jumps settle in ~0.82 s. Motion video: `deliver\map3d-island\zoom-motion.mp4` (23 s, before the shadow fix).
 ## Next step
-Run evidence/RUN-ON-PC.md sections 1-2 on the PC and push the outputs; Po looks at the task-1 table + shots. Duet carries on with task 3 code on the branch.
+When the full sweep finishes (SWEEP DONE, ~25-40 min expected): copy sweep\bake.log, bake.log.err, sweep.json + test-output.txt to evidence/2026-12-11-retopo/, push "Retopo comparison: sweep across the island". Then Parts 2-5 of PEEPOP-PROMPT.md (re-pull, 3 block bakes, exe/shots/gate). Long runs in BACKGROUND only. Full island bake only on Po's go.
 
 ## Tools / paths
 - Export: `AIScratch\turf-editor\gate\export.ps1` -> `AIScratch\turf-editor\exe\build\TURF.exe`. Region bake: `AIScratch\turf-editor\exe\map3d\island` (format 4, 466 nodes, 521 MB).

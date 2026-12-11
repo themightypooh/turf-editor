@@ -81,6 +81,10 @@ thread_local! {
         std::env::var("TURF_DECIMATE").ok().and_then(|v| v.parse().ok()).filter(|v: &f64| v.is_finite() && *v > 0.0).unwrap_or(0.0));
     /// Fidelity tally for the sweep (None: not measured).
     static FIDELITY: std::cell::RefCell<Option<Fidelity>> = const { std::cell::RefCell::new(None) };
+    /// Decimation time in this bake: (seconds, models, slowest seconds, slowest name).
+    static DECIMATE_TIME: std::cell::RefCell<(f64, usize, f64, String)> = std::cell::RefCell::new((0.0, 0, 0.0, String::new()));
+    /// Fidelity measuring time in this bake.
+    static MEASURE_TIME: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
 pub(super) fn set_decimate(ratio: f64) {
@@ -120,6 +124,7 @@ fn tally(member: &str, source: &[[Point; 3]], baked: &[[Point; 3]]) {
     FIDELITY.with(|f| {
         let mut f = f.borrow_mut();
         let Some(f) = f.as_mut() else { return };
+        let started = std::time::Instant::now();
         let lost = super::decimate::strays(source, baked, CAP);
         let added = super::decimate::strays(baked, source, CAP);
         let mut worst = 0.0f64;
@@ -138,6 +143,7 @@ fn tally(member: &str, source: &[[Point; 3]], baked: &[[Point; 3]]) {
         f.worst.push((member.to_string(), worst));
         f.worst.sort_by(|a, b| b.1.total_cmp(&a.1));
         f.worst.truncate(8);
+        MEASURE_TIME.with(|m| m.set(m.get() + started.elapsed().as_secs_f64()));
     });
 }
 
@@ -332,7 +338,23 @@ fn place(
             let tris: Vec<[u32; 3]> = faces.iter().map(|&f| member.tris[f].0.map(|i| unique[i as usize])).collect();
             let fixed: Vec<bool> = faces.iter().map(|&f| member.tris[f].1 == LAYER_GLASS).collect();
             let thin: Vec<bool> = faces.iter().map(|&f| slender(member.tris[f].0.map(|i| points[i as usize]), spec.weld)).collect();
+            if tris.len() >= 20_000 {
+            }
+            let started = std::time::Instant::now();
             let kept = super::decimate::simplify(&pos, &tris, &fixed, &thin, ratio * spec.weld);
+            let took = started.elapsed().as_secs_f64();
+            DECIMATE_TIME.with(|d| {
+                let mut d = d.borrow_mut();
+                d.0 += took;
+                d.1 += 1;
+                if took > d.2 {
+                    d.2 = took;
+                    d.3 = format!("{} ({} faces)", member.name, tris.len());
+                }
+            });
+            if took > 2.0 {
+                println!("DECIMATE SLOW {} faces {} -> {} in {took:.1} s", member.name, tris.len(), kept.len());
+            }
             std::rc::Rc::new(kept.into_iter().map(|(k, t)| (faces[k as usize] as u32, t)).collect())
         }).clone();
         moved = first;
@@ -498,7 +520,12 @@ pub(super) fn bake<'a>(
     let mut runs: [Vec<u8>; 3] = Default::default();
     let grid = LaneGrid::new(lanes);
     let mut decimated = Decimated::new();
+    let bake_started = std::time::Instant::now();
+    let mut placed = 0usize;
+    DECIMATE_TIME.with(|d| *d.borrow_mut() = (0.0, 0, 0.0, String::new()));
+    MEASURE_TIME.with(|m| m.set(0.0));
     for p in placements {
+        placed += 1;
         debug_assert!(p.category != Category::Terrain);
         let path = cache_path(cache_dir, p);
         let mesh = meshes.entry(path.clone()).or_insert_with_key(|path| super::prof::time(6, || cache::read(path).ok()));
@@ -521,6 +548,14 @@ pub(super) fn bake<'a>(
             place(p, member, spec, bounds, clip, &grid, deck(p), &mut runs, &mut out, &mut decimated, &path);
         }
         out.top_contributors.push((p.member.clone(), out.triangles - before));
+    }
+    let total = bake_started.elapsed().as_secs_f64();
+    if total > 1.0 {
+        DECIMATE_TIME.with(|d| {
+            let d = d.borrow();
+            println!("BAKE TIME weld {:.2} ratio {:.2}: {placed} placements in {total:.1} s, measure {:.1} s, decimate {:.1} s over {} models, slowest {:.2} s {}",
+                spec.weld, decimate_ratio(), MEASURE_TIME.with(std::cell::Cell::get), d.0, d.1, d.2, d.3);
+        });
     }
     out.top_contributors.sort_by(|a, b| b.1.cmp(&a.1));
     out.top_contributors.truncate(5);
