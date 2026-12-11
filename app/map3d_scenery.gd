@@ -201,12 +201,13 @@ static func _spread(buffer: PackedFloat32Array) -> PackedFloat32Array:
 	return shuffled
 
 
-static func _visible(lod: int, detail: bool, thinned: int, total: int, density := 1.0) -> int:
+## Plants drawn: every one, or a density share of them (records are in
+## spread canopy-first order, so a prefix thins evenly). Far crowns are
+## cheap enough that no level drops the surplus plants any more.
+static func _visible(_lod: int, _detail: bool, _thinned: int, total: int, density := 1.0) -> int:
 	if density < 1.0:
-		return clampi(int(float(thinned) * density), 0, total)
-	if lod == Foliage.CLOSE or (lod == Foliage.MID and detail) or thinned >= total:
-		return -1
-	return thinned
+		return clampi(int(float(total) * density), 0, total)
+	return -1
 
 
 func attach(data: Array, parent: Node3D, detail: bool, lod := Foliage.MID, density := 1.0) -> void:
