@@ -237,8 +237,8 @@ for Po's go.
 
 Po stopped the earlier run and switched to testing decimation first. The
 whole round, written to be pasted to peepop as is, is in
-`evidence/2026-12-11-retopo/PEEPOP-PROMPT.md`: the decimation sweep on five
-downtown tiles, the rest of the 3b re-pull, three bakes of the downtown
+`evidence/2026-12-11-retopo/PEEPOP-PROMPT.md`: the decimation comparison on
+about 70 tiles across the island (pushed on its own), the rest of the 3b re-pull, three bakes of the downtown
 block (grid snap, decimation 0.5 and 1) with timing, shots and two gates.
 Sections 3c to 4d are not run; their checks are folded into that round or
 into the full-bake round that follows Po's go.
