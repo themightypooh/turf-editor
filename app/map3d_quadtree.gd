@@ -51,6 +51,10 @@ const FOLIAGE_CLOSE_PPM := 4.0
 const FOLIAGE_MID_PPM := 1.1
 const FOLIAGE_HYSTERESIS := 1.12
 const FOLIAGE_TRIANGLE_BUDGET := 3500000
+## Far plants never thin below this share, and the share moves at most
+## this much a second, so thinning reads as a slow fade, not a pop.
+const FOLIAGE_MIN_DENSITY := 0.2
+const FOLIAGE_EASE_PER_S := 0.5
 ## Every leaf card of a mid-detail plant is drawn from this zoom on.
 const FULL_CANOPY_ZOOM := 3.0
 
@@ -113,6 +117,9 @@ var _pinned_ground := 0
 var _scenery := Scenery.new()
 var _full_canopy := false
 var _foliage_key := ""
+var _far_density := 1.0
+var _far_target := 1.0
+var _foliage_ms := 0
 ## Per-frame proof numbers, read by the gate probe.
 var holes := 0
 var fallback_nodes := 0
@@ -647,11 +654,15 @@ func _foliage_lod(ppm: float, current: int, sticky := true) -> int:
 
 
 ## Levels of detail for the drawn nodes' plants under one triangle budget:
-## over it, the farthest nodes step down first, then thin evenly, so the
-## nearest plants stay whole. Same rule as the old tile stream.
+## over it, the farthest nodes step down first; then every far node thins
+## by one shared fraction that eases over time, so arrivals and leavers
+## never halve a single tile's trees at once or leave a tile bare.
 func _update_foliage(camera: Camera3D, view_h: float, full: bool) -> void:
 	var full_changed := full != _full_canopy
 	_full_canopy = full
+	var now := Time.get_ticks_msec()
+	var dt := clampf(float(now - _foliage_ms) / 1000.0, 0.0, 0.25)
+	_foliage_ms = now
 	var nodes: Array[QNode] = []
 	for n in _drawn:
 		if n.scenery != null:
@@ -668,36 +679,36 @@ func _update_foliage(camera: Camera3D, view_h: float, full: bool) -> void:
 		ppm[n] = _pixels_per_metre(n, camera, view_h)
 		desired[n] = _foliage_lod(float(ppm[n]), n.foliage_lod)
 		key += "|%s:%d" % [n.id, int(desired[n])]
-	if key == _foliage_key and not full_changed:
+	var relevel := key != _foliage_key or full_changed
+	if relevel:
+		_foliage_key = key
+		var total := 0
+		for n in nodes:
+			total += _scenery.foliage_triangles_for(n.scenery, int(desired[n]), full, 1.0)
+		var farthest := nodes.duplicate()
+		farthest.sort_custom(func(a: QNode, b: QNode) -> bool: return float(ppm[a]) < float(ppm[b]))
+		for n: QNode in farthest:
+			if total <= FOLIAGE_TRIANGLE_BUDGET:
+				break
+			var lod: int = desired[n]
+			if lod < Scenery.Foliage.FAR:
+				desired[n] = Scenery.Foliage.FAR
+				total -= _scenery.foliage_triangles_for(n.scenery, lod, full, 1.0) \
+					- _scenery.foliage_triangles_for(n.scenery, Scenery.Foliage.FAR, full, 1.0)
+		var far := 0
+		for n in nodes:
+			if int(desired[n]) == Scenery.Foliage.FAR:
+				far += _scenery.foliage_triangles_for(n.scenery, Scenery.Foliage.FAR, full, 1.0)
+		_far_target = 1.0 if far == 0 else clampf(float(FOLIAGE_TRIANGLE_BUDGET - (total - far)) / float(far), FOLIAGE_MIN_DENSITY, 1.0)
+	var eased := move_toward(_far_density, _far_target, FOLIAGE_EASE_PER_S * dt)
+	var thin := absf(eased - _far_density) > 0.0
+	_far_density = eased
+	if not relevel and not thin:
 		return
-	_foliage_key = key
-	var density := {}
-	var total := 0
 	for n in nodes:
-		density[n] = 1.0
-		total += _scenery.foliage_triangles_for(n.scenery, int(desired[n]), full, 1.0)
-	var farthest := nodes.duplicate()
-	farthest.sort_custom(func(a: QNode, b: QNode) -> bool: return float(ppm[a]) < float(ppm[b]))
-	var at := 0
-	while total > FOLIAGE_TRIANGLE_BUDGET and at < farthest.size():
-		var n: QNode = farthest[at]
-		var lod: int = desired[n]
-		if lod < Scenery.Foliage.FAR:
-			desired[n] = lod + 1
-			total -= _scenery.foliage_triangles_for(n.scenery, lod, full, 1.0) \
-				- _scenery.foliage_triangles_for(n.scenery, lod + 1, full, 1.0)
-		elif float(density[n]) > 0.0:
-			var before := _scenery.foliage_triangles_for(n.scenery, lod, full, float(density[n]))
-			density[n] = float(density[n]) * 0.5
-			if float(density[n]) < 0.06:
-				density[n] = 0.0
-			total -= before - _scenery.foliage_triangles_for(n.scenery, lod, full, float(density[n]))
-		else:
-			at += 1
-	for n in nodes:
-		var lod: int = desired[n]
-		var den: float = density[n]
-		if lod != n.foliage_lod or not is_equal_approx(den, n.foliage_density) or full_changed:
+		var lod: int = desired[n] if relevel else n.foliage_lod
+		var den := _far_density if lod == Scenery.Foliage.FAR else 1.0
+		if lod != n.foliage_lod or absf(den - n.foliage_density) > 0.004 or full_changed:
 			n.foliage_lod = lod
 			n.foliage_density = den
 			_scenery.apply_lod(n.scenery, lod, full, den)
