@@ -147,6 +147,37 @@ static func decode(raw: PackedByteArray) -> Array:
 	return [groups, counts]
 
 
+## Joins decoded tiles into one tile's records, each moved by its offset
+## (metres east/south), keeping every tile's own tint and thinning: a
+## coarse node then draws exactly the plants its detail children will.
+static func merge(parts: Array, offsets: Array) -> Array:
+	var groups := []
+	var surplus := []
+	var counts := PackedInt32Array()
+	for slot in SLOTS:
+		groups.append(PackedFloat32Array())
+		surplus.append(PackedFloat32Array())
+		counts.append(0)
+	for p in parts.size():
+		var part: Array = parts[p]
+		if part.is_empty():
+			continue
+		var offset: Vector2 = offsets[p]
+		for slot in SLOTS:
+			var buffer: PackedFloat32Array = part[0][slot]
+			var thinned: int = part[1][slot]
+			for i in buffer.size() / 16:
+				buffer[i * 16 + 3] += offset.x
+				buffer[i * 16 + 11] += offset.y
+			groups[slot].append_array(buffer.slice(0, thinned * 16))
+			surplus[slot].append_array(buffer.slice(thinned * 16))
+			counts[slot] += thinned
+	for slot in SLOTS:
+		groups[slot] = _spread(groups[slot])
+		groups[slot].append_array(surplus[slot])
+	return [groups, counts]
+
+
 ## Reorders one slot's thinned (canopy) records by a position hash, so
 ## drawing only a prefix of them — the even thinning the stream applies
 ## under its vegetation triangle budget — removes plants evenly across the

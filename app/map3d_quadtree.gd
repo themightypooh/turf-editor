@@ -471,6 +471,20 @@ func _decode(n: QNode) -> void:
 			scenery = Scenery.decode(records)
 		if scenery.is_empty():
 			push_warning("Could not read trees and props for island node %s." % n.id)
+	elif n.level == 1:
+		# Only detail nodes carry plants. A level-1 node draws its children's,
+		# so trees no longer pop in all at once when the detail arrives.
+		var parts := []
+		var offsets := []
+		for c in n.children:
+			if c.scenery_count == 0:
+				continue
+			var records := Mesh3.read_packed(_dir.path_join(c.id) + ".scenery", c.scenery_count * Scenery.STRIDE)
+			if records.size() == c.scenery_count * Scenery.STRIDE:
+				parts.append(Scenery.decode(records))
+				offsets.append(c.corner - n.corner)
+		if not parts.is_empty():
+			scenery = Scenery.merge(parts, offsets)
 	n.heights = heights
 	n.decoded = {
 		"image": image,
