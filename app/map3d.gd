@@ -481,7 +481,8 @@ static func _ring_texture() -> ImageTexture:
 	var ring := UITheme.ACCENT
 	for y in SIDE:
 		for x in SIDE:
-			var r := Vector2(x + 0.5 - SIDE * 0.5, y + 0.5 - SIDE * 0.5).length() / (SIDE * 0.5)
+			# Square outline: Chebyshev distance from the centre, 1 at the edge.
+			var r := maxf(absf(x + 0.5 - SIDE * 0.5), absf(y + 0.5 - SIDE * 0.5)) / (SIDE * 0.5)
 			var edge := clampf((1.0 - r) * SIDE * 0.5, 0.0, 1.0) * clampf((r - 0.94) * SIDE * 0.5, 0.0, 1.0)
 			var fill := 0.16 if r < 0.94 else 0.0
 			image.set_pixel(x, y, Color(ring.r, ring.g, ring.b, maxf(edge, fill)))

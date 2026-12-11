@@ -578,14 +578,15 @@ static func _load_block(name: String, out: Array, names: Dictionary, center := V
 			continue
 		var arch := int(rec.archetype)
 		if radius >= 0.0:
-			## An object belongs to the circle when any part of it reaches in: buildings and ground pieces
-			## are large, and their pivot is often well outside the spot they cover.
+			## The area is a square, radius = half its side. An object belongs to it when its footprint box
+			## overlaps the square: buildings and ground pieces are large, and their pivot is often outside.
+			## A square test keeps whole ground tiles in a block, where a circle test left a cross.
 			var p: Array = rec.position
 			var reach := radius
 			if str(rec.kind) == "entity":
 				var sc: Array = rec.scale
 				reach += footprint(arch) * maxf(absf(float(sc[0])), absf(float(sc[1])))
-			if Vector2(float(p[0]), float(p[1])).distance_to(center) > reach:
+			if absf(float(p[0]) - center.x) > reach or absf(float(p[1]) - center.y) > reach:
 				continue
 		rec["archetype"] = arch
 		rec["model"] = str(names.get(arch, "unk_%08x" % arch))
@@ -608,7 +609,7 @@ static func blocks_near(center: Vector2, radius: float) -> Array:
 static var _xy_cache := {}
 
 
-## How many objects reach into the circle: pivot within radius plus the object's own footprint.
+## How many objects reach into the square (half side = radius), counting each object's own footprint.
 ## Reads only the small .xy files (x, y, footprint per object).
 static func count_near(center: Vector2, radius: float) -> int:
 	var n := 0
@@ -621,7 +622,7 @@ static func count_near(center: Vector2, radius: float) -> int:
 			var dx := xyr[i] - center.x
 			var dy := xyr[i + 1] - center.y
 			var reach := radius + xyr[i + 2]
-			if dx * dx + dy * dy <= reach * reach:
+			if absf(dx) <= reach and absf(dy) <= reach:
 				n += 1
 			i += 3
 	return n
@@ -793,7 +794,7 @@ static func existing_area(center: Array, radius: float, slack := 3.0) -> String:
 		if typeof(src) != TYPE_DICTIONARY or str(src.get("kind", "")) != "area":
 			continue
 		var c: Array = src.get("center", [])
-		if c.size() < 2 or int(src.get("version", 1)) < 2 or not is_equal_approx(float(src.get("radius", -1.0)), radius):
+		if c.size() < 2 or int(src.get("version", 1)) < 3 or not is_equal_approx(float(src.get("radius", -1.0)), radius):
 			continue
 		if Vector2(float(c[0]), float(c[1])).distance_to(Vector2(float(center[0]), float(center[1]))) <= slack:
 			return dir
@@ -894,7 +895,7 @@ static func materialize_building(records: Array, center: Array, dest: String, fo
 	return _write_room(picked, center, 18.0, dest, focus_id, title)
 
 
-## records from load_near are already the circle (footprints included): pass picked_already so they are all kept.
+## records from load_near are already the square (footprints included): pass picked_already so they are all kept.
 static func materialize(records: Array, center: Array, radius: float, dest: String, focus_id := "", title := "Open area", picked_already := false) -> String:
 	var picked: Array = []
 	var cx := float(center[0])
@@ -979,7 +980,7 @@ static func _write_room(picked: Array, center: Array, radius: float, dest: Strin
 	}
 	var source := {
 		"kind": "area",
-		"version": 2,
+		"version": 3,  # 3: square area (2 was a circle)
 		"title": title,
 		"center": center,
 		"radius": radius,

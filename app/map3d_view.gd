@@ -102,7 +102,7 @@ func _build_bar() -> void:
 	row.add_child(UITheme.label("Size"))
 	var group := ButtonGroup.new()
 	for s in SIZES:
-		var b := UITheme.button(str(s[0]), "", "%s: %d m radius" % [str(s[2]), int(s[1])])
+		var b := UITheme.button(str(s[0]), "", "%s: %d x %d m" % [str(s[2]), int(s[1]) * 2, int(s[1]) * 2])
 		b.toggle_mode = true
 		b.button_group = group
 		b.custom_minimum_size.x = 44
@@ -152,7 +152,7 @@ func _set_radius(r: float) -> void:
 
 
 func _refresh() -> void:
-	var text := "%d m radius" % int(_radius)
+	var text := "%d x %d m" % [int(_radius) * 2, int(_radius) * 2]
 	_edit.disabled = true
 	_readout.remove_theme_color_override("font_color")
 	_readout.add_theme_color_override("font_color", UITheme.TEXT2)

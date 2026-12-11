@@ -76,7 +76,7 @@ func _ready() -> void:
 	bar.add_child(UITheme.label("Size"))
 	var group := ButtonGroup.new()
 	for s in SIZES:
-		var b := UITheme.button(str(s[0]), "", "%s: %d m radius" % [str(s[2]), int(s[1])])
+		var b := UITheme.button(str(s[0]), "", "%s: %d x %d m" % [str(s[2]), int(s[1]) * 2, int(s[1]) * 2])
 		b.toggle_mode = true
 		b.button_group = group
 		b.custom_minimum_size.x = 44
@@ -246,12 +246,12 @@ func _on_moved(final: bool) -> void:
 	if final:
 		_refresh_readout()
 	else:
-		_readout.text = "  %.0f, %.0f  Â·  %d m radius" % [_map.center.x, _map.center.y, int(_radius)]
+		_readout.text = "  %.0f, %.0f  Â·  %d x %d m" % [_map.center.x, _map.center.y, int(_radius) * 2, int(_radius) * 2]
 
 
 func _refresh_readout() -> void:
 	var c := _map.center
-	var text := "  %.0f, %.0f  Â·  %d m radius" % [c.x, c.y, int(_radius)]
+	var text := "  %.0f, %.0f  Â·  %d x %d m" % [c.x, c.y, int(_radius) * 2, int(_radius) * 2]
 	_open_btn.disabled = true
 	if _indexed:
 		var n := AreaIndex.count_near(c, _radius)
@@ -492,9 +492,9 @@ class _Map extends Control:
 		draw_set_transform_matrix(Transform2D.IDENTITY)
 		var c := view.to_screen(center)
 		var outline := PackedVector2Array()
-		for step in 97:
-			outline.append(view.to_screen(center + Vector2.from_angle(TAU * step / 96.0) * radius))
-		draw_colored_polygon(outline.slice(0, 96), Color(1.0, 0.24, 0.65, 0.13))
+		for corner in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1), Vector2(-1, -1)]:
+			outline.append(view.to_screen(center + corner * radius))
+		draw_colored_polygon(outline.slice(0, 4), Color(1.0, 0.24, 0.65, 0.13))
 		draw_polyline(outline, UITheme.ACCENT, 2.0, true)
 		_draw_compass()
 		if radius * view.zoom < 14.0:
