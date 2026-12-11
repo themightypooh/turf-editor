@@ -95,7 +95,8 @@ cd "$Repo\tools\airport-map"; cargo test --release; cargo build --release; cd $R
 ```
 
 What correct looks like:
-- `git log` shows commit `2e95fb7` or a newer one.
+- `git log` shows commit `ee55d13` or a newer one, and
+  `Test-Path "$Repo\evidence\2026-12-11-retopo\sizes.ps1"` prints `True`.
 - `cargo test` ends with `test result: ok. 52 passed; 0 failed; 4 ignored`.
 - `cargo build` ends with `Finished` and no `error`.
 
@@ -292,7 +293,7 @@ that to Po. The full bake runs only after Po says go, in a later round.
 ## Checklist
 
 - [ ] Part 0: nothing left running (or only your own, stopped)
-- [ ] Part 1: on `2e95fb7` or newer, 52 tests passed, build finished
+- [ ] Part 1: on `ee55d13` or newer, 52 tests passed, build finished
 - [ ] Part A: 20 `SWEEP` lines and `SWEEP DONE`; sweep variables removed
 - [ ] Pushed: sweep log, `sweep.json`, `test-output.txt`
 - [ ] Part B: re-pull ended with a `MAP-3D INGEST` line
