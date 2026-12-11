@@ -268,6 +268,81 @@ fn write_node(inputs: &Inputs, meshes: &mut payload::Meshes, level: usize, (x, y
     }))
 }
 
+/// Detail-tile decimation sweep (`TURF_SWEEP=2_39_43,2_37_41`, optional
+/// `TURF_SWEEP_RATIOS=0,0.25,0.5,1`): bakes each tile's payload once per
+/// setting through the same rung ladder as the real bake, writes nothing
+/// but `sweep.json`, and prints one line per tile and setting. Ratio 0 is
+/// the weld grid; above 0 the error limit is that share of the rung's weld.
+/// Times are mesh work on a warm cache (the first read is timed apart).
+fn sweep(inputs: &Inputs, tiles: &str, out: &Path) -> Result<()> {
+    let ratios: Vec<f64> = std::env::var("TURF_SWEEP_RATIOS").unwrap_or_else(|_| "0,0.25,0.5,1".into())
+        .split(',').map(|r| r.trim().parse::<f64>().map_err(|_| invalid(format!("bad ratio {r}"))))
+        .collect::<std::result::Result<_, _>>()?;
+    let ids: Vec<(u32, u32)> = tiles.split(',').map(|t| {
+        let parts: Vec<&str> = t.trim().split('_').collect();
+        match parts.as_slice() {
+            ["2", x, y] => Ok((x.parse().map_err(|_| invalid(format!("bad tile {t}")))?, y.parse().map_err(|_| invalid(format!("bad tile {t}")))?)),
+            _ => Err(invalid(format!("sweep tiles are level-2 ids like 2_39_43, not {t}"))),
+        }
+    }).collect::<std::result::Result<_, _>>()?;
+    let rows: Vec<serde_json::Value> = ids.par_iter().map(|&(x, y)| -> std::result::Result<Vec<serde_json::Value>, String> {
+        let b = node_bounds(2, x, y);
+        let id = node_id(2, x, y);
+        let reach = scenery3d::CROWN_REACH;
+        let lanes = inputs.roads.lanes([b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach]);
+        let owned = owned_at(inputs, 2, x, y);
+        let mut meshes = payload::Meshes::new();
+        let bake = |meshes: &mut payload::Meshes, spec| payload::bake(owned.iter().copied(), inputs.cache_dir, meshes, spec, b, BOUNDS, &lanes, transport_deck).map_err(|e| e.to_string());
+        let t = Instant::now();
+        payload::set_decimate(0.0);
+        bake(&mut meshes, payload::DETAIL)?;
+        let read_s = t.elapsed().as_secs_f64();
+        let mut rows = Vec::new();
+        for &ratio in &ratios {
+            payload::set_decimate(ratio);
+            payload::measure(false);
+            let t = Instant::now();
+            let mut spec = payload::DETAIL;
+            let mut baked = bake(&mut meshes, spec)?;
+            for &rung in &payload::DETAIL_LADDER[1..] {
+                if baked.triangles - baked.submeshes[1] <= DETAIL_BUDGET {
+                    break;
+                }
+                spec = rung;
+                baked = bake(&mut meshes, spec)?;
+            }
+            let mesh_s = t.elapsed().as_secs_f64();
+            let packed = zstd::bulk::compress(&baked.raw, 5).map_err(|e| e.to_string())?.len() + 4;
+            payload::measure(true);
+            bake(&mut meshes, spec)?;
+            let f = payload::measured().unwrap_or_default();
+            let mean = f.lost_sum / f.samples.max(1) as f64;
+            println!("SWEEP {id} ratio {ratio:.2} limit {:.3} m: weld {:.2} tris {} (opaque {} glass {} road {}) over {} | {:.1} s mesh ({:.1} s first read) | {} bytes | lost max {:.3} mean {:.4} m, >0.1 {} >0.28 {} >0.56 {} gone {} of {} | added max {:.3}",
+                ratio * spec.weld, spec.weld, baked.triangles, baked.submeshes[0], baked.submeshes[1], baked.submeshes[2],
+                baked.triangles - baked.submeshes[1] > DETAIL_BUDGET, mesh_s, read_s, packed,
+                f.lost_max, mean, f.lost_over[0], f.lost_over[1], f.lost_over[2], f.lost_over[3], f.samples, f.added_max);
+            for (member, worst) in f.worst.iter().take(5) {
+                println!("SWEEP {id} ratio {ratio:.2}   worst {member} {worst:.3} m");
+            }
+            rows.push(serde_json::json!({
+                "id": id, "ratio": ratio, "limit_m": ratio * spec.weld, "weld_m": spec.weld,
+                "triangles": baked.triangles, "submeshes": baked.submeshes,
+                "over_budget": baked.triangles - baked.submeshes[1] > DETAIL_BUDGET,
+                "mesh_s": mesh_s, "first_read_s": read_s, "t3_bytes": packed,
+                "lost_max_m": f.lost_max, "lost_mean_m": mean, "lost_over_0_1": f.lost_over[0],
+                "lost_over_0_28": f.lost_over[1], "lost_over_0_56": f.lost_over[2], "gone": f.lost_over[3],
+                "samples": f.samples, "added_max_m": f.added_max, "worst": f.worst,
+            }));
+        }
+        payload::measure(false);
+        payload::set_decimate(0.0);
+        Ok(rows)
+    }).collect::<std::result::Result<Vec<_>, String>>().map_err(invalid)?.into_iter().flatten().collect();
+    fs::write(out.join("sweep.json"), serde_json::to_vec_pretty(&rows)?)?;
+    println!("SWEEP DONE: {} rows in {}", rows.len(), out.join("sweep.json").display());
+    Ok(())
+}
+
 /// One root and, when `detail`, its whole subtree.
 fn bake_root(inputs: &Inputs, (rx, ry): (u32, u32), detail: bool) -> Result<Vec<serde_json::Value>> {
     let l1 = children_of(rx, ry);
@@ -366,6 +441,9 @@ pub fn bake(regions: &[[f64; 4]]) -> Result<()> {
     };
     println!("island: {} roots ({} with detail), {} owned payload placements, {} absent resources",
         roots.len(), detail.len(), owned_total, absent.len());
+    if let Ok(tiles) = std::env::var("TURF_SWEEP") {
+        return sweep(&inputs, &tiles, out);
+    }
 
     // Detail roots first, heaviest first: they are the slow ones and the
     // ones a region bake is for, and a heavy root started last would run

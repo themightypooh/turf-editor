@@ -67,6 +67,81 @@ pub(super) struct Payload {
 
 type Point = [f64; 3];
 
+/// Simplified faces of one model, by (cache file, member, placed scale):
+/// (original face index, corners as distinct-position ids).
+type Simplified = std::rc::Rc<Vec<(u32, [u32; 3])>>;
+type Decimated = HashMap<(std::path::PathBuf, String, u64, u64), Simplified>;
+
+thread_local! {
+    /// Detail rungs decimate in place of the weld grid when this is above
+    /// zero: the error limit as a share of the rung's weld cell. Set by
+    /// `TURF_DECIMATE` (default 0, the weld grid, unchanged output) or by
+    /// the sweep for one bake at a time.
+    static DECIMATE: std::cell::Cell<f64> = std::cell::Cell::new(
+        std::env::var("TURF_DECIMATE").ok().and_then(|v| v.parse().ok()).filter(|v: &f64| v.is_finite() && *v > 0.0).unwrap_or(0.0));
+    /// Fidelity tally for the sweep (None: not measured).
+    static FIDELITY: std::cell::RefCell<Option<Fidelity>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn set_decimate(ratio: f64) {
+    DECIMATE.with(|d| d.set(ratio));
+}
+
+pub(super) fn decimate_ratio() -> f64 {
+    DECIMATE.with(std::cell::Cell::get)
+}
+
+/// How far baked detail strays from the source models, per placement:
+/// every corner and centre of each source face against the baked faces of
+/// the same placement (`lost`), and the other way (`added`). Lane cuts and
+/// decals are not counted; a stray of `CAP` means nothing was near.
+#[derive(Default, Clone)]
+pub(super) struct Fidelity {
+    pub samples: usize,
+    pub lost_max: f64,
+    pub lost_sum: f64,
+    /// Source samples further than 0.1, 0.28, 0.56 m and CAP from the bake.
+    pub lost_over: [usize; 4],
+    pub added_max: f64,
+    pub worst: Vec<(String, f64)>,
+}
+
+pub(super) const CAP: f64 = 2.0;
+
+pub(super) fn measure(on: bool) {
+    FIDELITY.with(|f| *f.borrow_mut() = on.then(Fidelity::default));
+}
+
+pub(super) fn measured() -> Option<Fidelity> {
+    FIDELITY.with(|f| f.borrow_mut().take())
+}
+
+fn tally(member: &str, source: &[[Point; 3]], baked: &[[Point; 3]]) {
+    FIDELITY.with(|f| {
+        let mut f = f.borrow_mut();
+        let Some(f) = f.as_mut() else { return };
+        let lost = super::decimate::strays(source, baked, CAP);
+        let added = super::decimate::strays(baked, source, CAP);
+        let mut worst = 0.0f64;
+        for &d in &lost {
+            f.samples += 1;
+            f.lost_sum += d;
+            worst = worst.max(d);
+            for (i, t) in [0.1, 0.28, 0.56, CAP - 1e-9].into_iter().enumerate() {
+                if d > t {
+                    f.lost_over[i] += 1;
+                }
+            }
+        }
+        f.lost_max = f.lost_max.max(worst);
+        f.added_max = added.into_iter().fold(f.added_max, f64::max);
+        f.worst.push((member.to_string(), worst));
+        f.worst.sort_by(|a, b| b.1.total_cmp(&a.1));
+        f.worst.truncate(8);
+    });
+}
+
+
 fn normal(face: &[Point; 3]) -> Point {
     let [a, b, c] = face;
     let ab: Point = std::array::from_fn(|i| b[i] - a[i]);
@@ -213,6 +288,7 @@ fn place_block(p: &Placement, member: &cache::Member, bounds: [f64; 4], clip: [f
 fn place(
     p: &Placement, member: &cache::Member, spec: LodSpec, bounds: [f64; 4], clip: [f64; 4],
     lanes: &LaneGrid, deck: bool, runs: &mut [Vec<u8>; 3], out: &mut Payload,
+    decimated: &mut Decimated, path: &Path,
 ) {
     let points: Vec<Point> = member.verts.iter().map(|v| p.place(v.p)).collect();
     let base = points.iter().map(|q| q[2]).fold(f64::INFINITY, f64::min);
@@ -232,9 +308,49 @@ fn place(
         sum.map(|v| v / n)
     };
     let glass_key = |q: Point| q.map(|v| (v / GLASS_WELD).floor() as i64);
+    let fine = spec.min_face_area < PARENT1.min_face_area;
+    let ratio = if fine { decimate_ratio() } else { 0.0 };
+    // Faces to place: (source face, corner positions, exact). On a detail
+    // rung with decimation on, the error-bounded collapse of the source
+    // model replaces the weld grid; every corner is then a source corner.
+    let mut todo: Vec<(usize, [usize; 3], bool)> = Vec::with_capacity(member.tris.len());
+    let mut moved: Vec<usize> = Vec::new();
+    if ratio > 0.0 {
+        let mut ids: super::decimate::FxMap<[u32; 3], u32> = Default::default();
+        let mut first: Vec<usize> = Vec::new();
+        let unique: Vec<u32> = member.verts.iter().enumerate().map(|(i, v)| {
+            *ids.entry(v.p.map(f32::to_bits)).or_insert_with(|| {
+                first.push(i);
+                (first.len() - 1) as u32
+            })
+        }).collect();
+        let faces: Vec<usize> = (0..member.tris.len()).filter(|&f| member.tris[f].1 != LAYER_DECAL).collect();
+        out.decal_triangles += member.tris.len() - faces.len();
+        let cache_key = (path.to_path_buf(), member.name.clone(), p.scale_xy.to_bits(), p.scale_z.to_bits());
+        let simplified = decimated.entry(cache_key).or_insert_with(|| {
+            let pos: Vec<Point> = first.iter().map(|&i| points[i]).collect();
+            let tris: Vec<[u32; 3]> = faces.iter().map(|&f| member.tris[f].0.map(|i| unique[i as usize])).collect();
+            let fixed: Vec<bool> = faces.iter().map(|&f| member.tris[f].1 == LAYER_GLASS).collect();
+            let thin: Vec<bool> = faces.iter().map(|&f| slender(member.tris[f].0.map(|i| points[i as usize]), spec.weld)).collect();
+            let kept = super::decimate::simplify(&pos, &tris, &fixed, &thin, ratio * spec.weld);
+            std::rc::Rc::new(kept.into_iter().map(|(k, t)| (faces[k as usize] as u32, t)).collect())
+        }).clone();
+        moved = first;
+        for &(f, t) in simplified.iter() {
+            todo.push((f as usize, t.map(|u| u as usize), true));
+        }
+    } else {
+        for f in 0..member.tris.len() {
+            todo.push((f, member.tris[f].0.map(|i| i as usize), false));
+        }
+    }
+    let at = |i: usize| if ratio > 0.0 { points[moved[i]] } else { points[i] };
+    let measuring = FIDELITY.with(|f| f.borrow().is_some());
+    let mut made: Vec<[Point; 3]> = Vec::new();
     let mut seen = HashSet::new();
     let mut kept: Vec<Kept> = Vec::new();
-    for &(t, layer, _) in &member.tris {
+    for &(f, corners, decimated_face) in &todo {
+        let (t, layer, _) = member.tris[f];
         if layer == LAYER_DECAL {
             out.decal_triangles += 1;
             continue;
@@ -244,11 +360,10 @@ fn place(
         // Slender members (poles, crane and scaffold tubes, cables) fit inside
         // one weld cell across, so the weld collapses them: keep them exact too.
         // Only the faces the weld would delete are rescued; the rest weld as before.
-        let fine = spec.min_face_area < PARENT1.min_face_area;
-        let welded_keys = t.map(|i| key(points[i as usize]));
+        let welded_keys = corners.map(|i| key(at(i)));
         let collapsed = welded_keys[0] == welded_keys[1] || welded_keys[1] == welded_keys[2] || welded_keys[0] == welded_keys[2];
-        let exact = fine && (layer == LAYER_GLASS || (collapsed && slender(t.map(|i| points[i as usize]), spec.weld)));
-        let keys = if exact { t.map(|i| glass_key(points[i as usize])) } else { welded_keys };
+        let exact = decimated_face || (fine && (layer == LAYER_GLASS || (collapsed && slender(t.map(|i| points[i as usize]), spec.weld))));
+        let keys = if exact { corners.map(|i| glass_key(at(i))) } else { welded_keys };
         if keys[0] == keys[1] || keys[1] == keys[2] || keys[0] == keys[2] {
             continue;
         }
@@ -258,11 +373,14 @@ fn place(
         if !seen.insert(oriented_key(keys)) {
             continue;
         }
-        let face = t.map(|i| if exact { points[i as usize] } else { welded(points[i as usize]) });
+        let face = corners.map(|i| if exact { at(i) } else { welded(at(i)) });
         let n = normal(&face);
         let length = n[0].hypot(n[1]).hypot(n[2]);
         if length < 1e-6 || (!exact && length * 0.5 < spec.min_face_area) {
             continue;
+        }
+        if measuring {
+            made.push(face);
         }
         let centre: Point = std::array::from_fn(|i| (face[0][i] + face[1][i] + face[2][i]) / 3.0);
         let upward = n[2] / length > 0.7;
@@ -282,6 +400,11 @@ fn place(
             water,
             colours: t.map(|i| member.verts[i as usize].rgba),
         });
+    }
+    if measuring {
+        let source: Vec<[Point; 3]> = member.tris.iter().filter(|(_, layer, _)| *layer != LAYER_DECAL)
+            .map(|(t, _, _)| t.map(|i| points[i as usize])).collect();
+        tally(&member.name, &source, &made);
     }
     // Road grey goes on whole deck surfaces, not face by face (same rule as
     // clay): upward faces joined by shared edges with matching normals form
@@ -374,10 +497,11 @@ pub(super) fn bake<'a>(
     let mut out = Payload::default();
     let mut runs: [Vec<u8>; 3] = Default::default();
     let grid = LaneGrid::new(lanes);
+    let mut decimated = Decimated::new();
     for p in placements {
         debug_assert!(p.category != Category::Terrain);
         let path = cache_path(cache_dir, p);
-        let mesh = meshes.entry(path).or_insert_with_key(|path| super::prof::time(6, || cache::read(path).ok()));
+        let mesh = meshes.entry(path.clone()).or_insert_with_key(|path| super::prof::time(6, || cache::read(path).ok()));
         let Some(mesh) = mesh.as_ref() else {
             out.skipped_without_surfaces.push(p.member.clone());
             continue;
@@ -394,7 +518,7 @@ pub(super) fn bake<'a>(
         if p.category == Category::Small && spec.min_face_area >= PARENT1.min_face_area {
             place_block(p, member, bounds, clip, &mut runs, &mut out);
         } else {
-            place(p, member, spec, bounds, clip, &grid, deck(p), &mut runs, &mut out);
+            place(p, member, spec, bounds, clip, &grid, deck(p), &mut runs, &mut out, &mut decimated, &path);
         }
         out.top_contributors.push((p.member.clone(), out.triangles - before));
     }
@@ -415,6 +539,11 @@ pub(super) fn content_hash(spec: LodSpec, placements: &[&Placement]) -> String {
     bytes.extend_from_slice(BAKER_VERSION.as_bytes());
     for v in [spec.weld, spec.min_face_area, spec.geometric_error_m] {
         bytes.extend_from_slice(&v.to_bits().to_le_bytes());
+    }
+    // Decimation changes detail output; the weld grid (0) keeps old hashes.
+    if decimate_ratio() > 0.0 {
+        bytes.extend_from_slice(b"decimate");
+        bytes.extend_from_slice(&decimate_ratio().to_bits().to_le_bytes());
     }
     for p in owned {
         bytes.extend_from_slice(p.guid.as_bytes());
@@ -530,11 +659,72 @@ mod tests {
         let mut runs: [Vec<u8>; 3] = Default::default();
         let mut out = Payload::default();
         let area = [-50.0, -50.0, 50.0, 50.0];
-        place(&placement("g", 0.0), &member, DETAIL, area, area, &LaneGrid::new(&[]), false, &mut runs, &mut out);
+        place(&placement("g", 0.0), &member, DETAIL, area, area, &LaneGrid::new(&[]), false, &mut runs, &mut out, &mut Decimated::new(), Path::new("g"));
         assert_eq!(out.water_triangles, 2);
         assert_eq!(out.submeshes, [2, 0, 0]);
         let [r, g, b] = super::super::render::style::WATER_SHALLOW;
         assert!(runs[0].windows(4).any(|w| w == [r, g, b, 255]));
+    }
+
+    /// A 10 m dense facade (40 x 40 squares, standing at y = 0) and a 15 cm
+    /// pole beside it: the weld grid's bad case and the reason for the sweep.
+    fn wall_and_pole() -> cache::Member {
+        let mut verts = Vec::new();
+        let mut tris = Vec::new();
+        let vert = |x: f64, y: f64, z: f64| cache::Vert { p: [x as f32, y as f32, z as f32], rgba: [150, 140, 130, 255], uv: [0.0; 2] };
+        let cells = 40u32;
+        for k in 0..=cells {
+            for i in 0..=cells {
+                verts.push(vert(10.0 * f64::from(i) / f64::from(cells), 0.0, 10.0 * f64::from(k) / f64::from(cells)));
+            }
+        }
+        let at = |i: u32, k: u32| k * (cells + 1) + i;
+        for k in 0..cells {
+            for i in 0..cells {
+                tris.push(([at(i, k), at(i + 1, k + 1), at(i + 1, k)], cache::LAYER_OPAQUE, cache::NO_LOOK));
+                tris.push(([at(i, k), at(i, k + 1), at(i + 1, k + 1)], cache::LAYER_OPAQUE, cache::NO_LOOK));
+            }
+        }
+        let base = verts.len() as u32;
+        for z in [0.0, 6.0] {
+            for s in 0..8 {
+                let a = std::f64::consts::TAU * f64::from(s) / 8.0;
+                verts.push(vert(15.0 + 0.075 * a.cos(), 3.0 + 0.075 * a.sin(), z));
+            }
+        }
+        for s in 0..8 {
+            let (a, b) = (base + s, base + (s + 1) % 8);
+            tris.push(([a, b, b + 8], cache::LAYER_OPAQUE, cache::NO_LOOK));
+            tris.push(([a, b + 8, a + 8], cache::LAYER_OPAQUE, cache::NO_LOOK));
+        }
+        cache::Member { name: "test_wall_pole".into(), verts, tris, min: [0.0, 0.0, 0.0], max: [15.1, 3.1, 10.0] }
+    }
+
+    #[test]
+    fn decimation_shrinks_the_facade_keeps_the_pole_and_stays_within_its_limit() {
+        let member = wall_and_pole();
+        let area = [-50.0, -50.0, 50.0, 50.0];
+        let run = |ratio: f64| {
+            set_decimate(ratio);
+            measure(true);
+            let mut runs: [Vec<u8>; 3] = Default::default();
+            let mut out = Payload::default();
+            place(&placement("g", 0.0), &member, DETAIL, area, area, &LaneGrid::new(&[]), false, &mut runs, &mut out, &mut Decimated::new(), Path::new("g"));
+            set_decimate(0.0);
+            (out.triangles, measured().unwrap())
+        };
+        let (grid, grid_fid) = run(0.0);
+        let (dec, dec_fid) = run(1.0);
+        println!("facade+pole: grid {grid} tris lost max {:.3} gone {}, decimated {dec} tris lost max {:.3} added {:.3}", grid_fid.lost_max, grid_fid.lost_over[3], dec_fid.lost_max, dec_fid.added_max);
+        assert!(dec * 4 < grid, "decimated {dec} vs grid {grid}");
+        // Every source point is within the 0.28 m limit of the decimated
+        // bake, and nothing it draws strays further either.
+        assert!(dec_fid.lost_max <= DETAIL.weld + 1e-6, "lost {}", dec_fid.lost_max);
+        assert!(dec_fid.added_max <= DETAIL.weld + 1e-6, "added {}", dec_fid.added_max);
+        assert_eq!(dec_fid.lost_over[3], 0);
+        // The pole is drawn whole: its 16 faces survive.
+        assert!(dec >= 16 + 2);
+        assert!(grid_fid.samples == dec_fid.samples);
     }
 
     #[test]

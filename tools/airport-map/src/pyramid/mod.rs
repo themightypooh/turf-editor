@@ -6,6 +6,7 @@ mod audit3d;
 pub mod build;
 pub mod cache;
 mod clay3d;
+mod decimate;
 pub mod glbx;
 pub mod grid;
 mod island;
