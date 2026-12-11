@@ -177,6 +177,15 @@ pub(super) fn ingest(
         .clamp(1, 16)
         .min(total.max(1));
     println!("ingest: {total} batches, {workers} parallel workers");
+    // Once per run, record sixng's own extract options in the log, so the
+    // extraction can be tuned from a log alone (read-only, no files touched).
+    if total > 0 {
+        if let Ok(help) = Command::new(sixng).args(["extract", "--help"]).output() {
+            for line in String::from_utf8_lossy(&help.stdout).lines().chain(String::from_utf8_lossy(&help.stderr).lines()) {
+                println!("ingest: sixng help: {line}");
+            }
+        }
+    }
     for w in 1..workers {
         seed_stub_tree(root, &root.join(format!("w{w}")))?;
     }
@@ -187,11 +196,14 @@ pub(super) fn ingest(
     let done_batches = AtomicUsize::new(0);
     let next = AtomicUsize::new(0);
     let save_lock = Mutex::new(());
+    // Thread time per phase in ms: sixng extraction, reduction into the
+    // cache, texture stubbing. Tells which step a first-run ingest waits on.
+    let phase_ms = [AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)];
     let started = Instant::now();
     let results: Vec<std::result::Result<(), String>> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..workers).map(|w| {
-            let (chunks, failures, notes, reduced, glass_triangles, done_batches, next, save_lock) =
-                (&chunks, &failures, &notes, &reduced, &glass_triangles, &done_batches, &next, &save_lock);
+            let (chunks, failures, notes, reduced, glass_triangles, done_batches, next, save_lock, phase_ms) =
+                (&chunks, &failures, &notes, &reduced, &glass_triangles, &done_batches, &next, &save_lock, &phase_ms);
             // Box<dyn Error> is not Send, so workers report errors as String.
             scope.spawn(move || -> std::result::Result<(), String> {
               let run = || -> Result<()> {
@@ -202,6 +214,7 @@ pub(super) fn ingest(
                     let Some(chunk) = chunks.get(n) else { break };
                     let list = wroot.join("batch-ids.txt");
                     fs::write(&list, chunk.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n"))?;
+                    let t_sixng = Instant::now();
                     let out = Command::new(sixng)
                         .args(["--game"]).arg(game)
                         .args(["extract", "--work"]).arg(work)
@@ -224,12 +237,17 @@ pub(super) fn ingest(
                     if !out.status.success() {
                         notes.lock().unwrap().push(format!("sixng batch {n} exited {:?}: {}", out.status.code(), String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("")));
                     }
+                    phase_ms[0].fetch_add(t_sixng.elapsed().as_millis() as usize, Ordering::Relaxed);
+                    let t_reduce = Instant::now();
                     let (done, failed, stats) = reduce_all(&wroot, cache_dir, textures, true)?;
+                    phase_ms[1].fetch_add(t_reduce.elapsed().as_millis() as usize, Ordering::Relaxed);
+                    let t_stub = Instant::now();
                     reduced.fetch_add(done, Ordering::Relaxed);
                     glass_triangles.fetch_add(stats.glass_triangles, Ordering::Relaxed);
                     failures.lock().unwrap().extend(failed);
                     stub_textures(&wroot)?;
                     let _ = fs::remove_file(wroot.join("manifest.jsonl"));
+                    phase_ms[2].fetch_add(t_stub.elapsed().as_millis() as usize, Ordering::Relaxed);
                     let done_n = done_batches.fetch_add(1, Ordering::Relaxed) + 1;
                     if done_n % 10 == 0 {
                         let _guard = save_lock.lock().unwrap();
@@ -247,6 +265,9 @@ pub(super) fn ingest(
         }).collect();
         handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("ingest worker panicked".to_owned()))).collect()
     });
+    let secs = |i: usize| phase_ms[i].load(Ordering::Relaxed) as f64 / 1000.0;
+    println!("ingest: phases (thread s): sixng {:.0}, reduce {:.0}, stubs {:.0}; wall {:.0}s with {workers} workers",
+        secs(0), secs(1), secs(2), started.elapsed().as_secs_f64());
     for r in results {
         r.map_err(|e| invalid(e))?;
     }
