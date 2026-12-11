@@ -1,0 +1,13 @@
+placements: duplicate = 3710
+placements: excluded = 1277959
+placements: records = 1552583
+placements: small_or_scoped = 169207
+placements: structure = 53486
+placements: terrain = 45013
+placements: unnamed = 581
+placements: sky shells excluded = 182 records, 13 names: dn_20_int_hse_14_exterior x1 (lowest z 94), dn_31_jason_exterior x1 (lowest z 250), fh_shl_07_cave_lightbox x1 (lowest z 123), int_ufo_exterior_shell x1 (lowest z 150), prop_am_alarm_exterior_01a x18 (lowest z 41), prop_am_alarm_exterior_02a x17 (lowest z 43), prop_am_alarm_exterior_03a x4 (lowest z 41), prop_am_alarm_exterior_04a x37 (lowest z 40), prop_am_alarm_exterior_05a x71 (lowest z 40), prop_am_alarm_exterior_06a x22 (lowest z 40), prop_am_bk04_lightbox_01a x1 (lowest z 163), prop_am_bk04_lightbox_01b x4 (lowest z 163), prop_am_bk04_lightbox_01c x4 (lowest z 163)
+placements: reconciliation source=1552583 sum=1552583 payload=0 scenery_diverted=0
+island 3D: 2725 detailed tiles, 74952 resources before cache reuse
+island 3D: 6154 resources re-pulled for pool and fountain water
+ingest: 74952 resources needed, 1566 already cached, 73386 to extract
+ingest: 144 batches, 6 parallel workers
