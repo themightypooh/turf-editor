@@ -1,0 +1,639 @@
+placements: duplicate = 3689
+placements: excluded = 1155635
+placements: records = 1552583
+placements: small_or_scoped = 169182
+placements: structure = 53416
+placements: terrain = 45013
+placements: unnamed = 581
+placements: sky shells excluded = 182 records, 13 names: dn_20_int_hse_14_exterior x1 (lowest z 94), dn_31_jason_exterior x1 (lowest z 250), fh_shl_07_cave_lightbox x1 (lowest z 123), int_ufo_exterior_shell x1 (lowest z 150), prop_am_alarm_exterior_01a x18 (lowest z 41), prop_am_alarm_exterior_02a x17 (lowest z 43), prop_am_alarm_exterior_03a x4 (lowest z 41), prop_am_alarm_exterior_04a x37 (lowest z 40), prop_am_alarm_exterior_05a x71 (lowest z 40), prop_am_alarm_exterior_06a x22 (lowest z 40), prop_am_bk04_lightbox_01a x1 (lowest z 163), prop_am_bk04_lightbox_01b x4 (lowest z 163), prop_am_bk04_lightbox_01c x4 (lowest z 163)
+map3d scenery census (placements): 68039 vegetation/hydrant/driftwood placements not in the scenery (some may be drawn as buildings), 67 families
+  not in scenery   19309 veg_tree_stump_med (reach up to 2.94 m)
+  not in scenery    7897 veg_tree_log (reach up to 9.63 m)
+  not in scenery    6504 veg_bush_ivy (reach up to 3.43 m)
+  not in scenery    4951 veg_tree_log_up (reach up to 13.42 m)
+  not in scenery    4698 veg_tree_log_swamp (reach up to 3.23 m)
+  not in scenery    2764 veg_bush_ivy_topedge (reach up to 1.77 m)
+  not in scenery    2580 veg_tree_branch_med (reach up to 1.76 m)
+  not in scenery    2234 veg_bush_ivy_top (reach up to 3.97 m)
+  not in scenery    2030 veg_tree_stump_pine_med (reach up to 1.45 m)
+  not in scenery    1856 veg_tree_log_moss (reach up to 10.35 m)
+  not in scenery     943 veg_bush_kudzu_top (reach up to 2.94 m)
+  not in scenery     917 veg_bush_ivy_med (reach up to 3.70 m)
+  not in scenery     891 veg_tree_root_insert (reach up to 9.80 m)
+  not in scenery     700 veg_tree_palm_support_med (reach up to 2.96 m)
+  not in scenery     666 veg_bush_ivy_bo_lush_att (reach up to 1.86 m)
+  not in scenery     663 veg_tree_stump_swamp_med (reach up to 3.34 m)
+  not in scenery     555 veg_tree_log_slash_lrg (reach up to 4.51 m)
+  not in scenery     541 veg_bush_ivy_thin (reach up to 3.85 m)
+  not in scenery     526 veg_bush_ivy_corner (reach up to 4.33 m)
+  not in scenery     513 veg_tree_muscadine_post (reach up to 1.20 m)
+  not in scenery     416 veg_bush_ivy_02_dry (reach up to 2.49 m)
+  not in scenery     385 veg_bush_ivy_bo_lush_square_mid (reach up to 2.57 m)
+  not in scenery     361 veg_bush_ivy_bo_dry_att (reach up to 1.51 m)
+  not in scenery     340 veg_bush_kudzu_bo_lush_round_btm (reach up to 4.31 m)
+  not in scenery     305 veg_bush_ivy_04_dry (reach up to 2.24 m)
+  not in scenery     305 veg_bush_ivy_05_dry (reach up to 1.91 m)
+  not in scenery     304 veg_bush_ivy_03_dry (reach up to 2.52 m)
+  not in scenery     258 veg_bush_kudzu_bo_lush_att (reach up to 3.17 m)
+  not in scenery     221 veg_bush_ivy_lrg (reach up to 3.56 m)
+  not in scenery     220 veg_tree_palm_support_sml (reach up to 2.46 m)
+  not in scenery     213 veg_tree_stump_pine_sml (reach up to 0.79 m)
+  not in scenery     206 veg_tree_root_insert_01_b (reach up to 5.65 m)
+  not in scenery     203 veg_bush_ivy_edge_l (reach up to 3.24 m)
+  not in scenery     198 veg_bush_kudzu_bo_lush_square_mid (reach up to 3.81 m)
+  not in scenery     194 veg_tree_palm_support_lrg (reach up to 3.04 m)
+  not in scenery     192 veg_bush_ivy_bo_dead_att (reach up to 1.51 m)
+  not in scenery     183 veg_bush_ivy_edge (reach up to 3.55 m)
+  not in scenery     182 veg_bush_vine_trumpet_top (reach up to 2.52 m)
+  not in scenery     154 veg_bush_vine_trumpet_wall (reach up to 3.35 m)
+  not in scenery     113 veg_bush_ivy_bo_dry_square_mid (reach up to 2.35 m)
+  not in scenery     113 veg_bush_ivy_bo_lush_square_btm (reach up to 2.59 m)
+  not in scenery     107 veg_bush_ivy_bo_dry_round_mid (reach up to 2.06 m)
+  not in scenery     102 veg_bush_ivy_bo_dry_round_btm (reach up to 2.23 m)
+  not in scenery     101 veg_bush_kudzu_bo_dry_att (reach up to 3.06 m)
+  not in scenery      88 veg_bush_ivy_bo_lush_round_mid (reach up to 1.97 m)
+  not in scenery      87 veg_tree_root_insert_01_c (reach up to 1.67 m)
+  not in scenery      84 veg_pot_dead_lrg_01_wall (reach up to 1.19 m)
+  not in scenery      83 veg_bush_ivy_bo_lush_round_btm (reach up to 1.88 m)
+  not in scenery      80 veg_tree_log_pile_slash_lrg (reach up to 5.85 m)
+  not in scenery      68 veg_bush_ivy_bo_dead_round_mid (reach up to 2.65 m)
+  not in scenery      66 veg_bush_kudzu_bo_lush_round_mid (reach up to 2.97 m)
+  not in scenery      55 veg_bush_kudzu_bo_dry_round_mid (reach up to 2.79 m)
+  not in scenery      46 veg_bush_kudzu_bo_dead_att (reach up to 2.93 m)
+  not in scenery      38 veg_bush_kudzu_bo_lush_square_btm (reach up to 3.44 m)
+  not in scenery      30 veg_bush_ivy_bo_dead_square_mid (reach up to 2.35 m)
+  not in scenery      30 veg_flw_swamp_lily (reach up to 2.44 m)
+  not in scenery      28 veg_bush_ivy_bo_dead_round_btm (reach up to 2.15 m)
+  not in scenery      27 veg_debris_pots (reach up to 1.93 m)
+  not in scenery      26 veg_ocean_kelp_egg_short (reach up to 2.74 m)
+  not in scenery      25 veg_bush_kudzu_bo_dry_round_btm (reach up to 3.77 m)
+map3d vehicle census (placements): 22222 vehicle/aircraft/gate/parking placements, 1199 families
+  vehicle family    1879 prop_am_sign_reg_parking_reserved_01a (reach up to 1.55 m, one at 319,333)
+  vehicle family    1621 prop_am_truck_sack_01a (reach up to 0.84 m, one at 103,389)
+  vehicle family     881 prop_am_truck_pallet_01a (reach up to 1.37 m, one at 316,140)
+  vehicle family     670 prop_am_parking_meter_01a (reach up to 0.94 m, one at 356,346)
+  vehicle family     615 prop_am_parking_meter_03a (reach up to 1.08 m, one at 346,269)
+  vehicle family     595 prop_am_sign_parking_payatmeter_01a (reach up to 1.50 m, one at 354,345)
+  vehicle family     501 sb_13_am_e_sb_13_carpark_structure_bollard_02_cln (reach up to 0.58 m, one at 1438,1331)
+  vehicle family     424 prop_am_gate_fencechainlink_06post (reach up to 1.34 m, one at 140,354)
+  vehicle family     387 prop_am_sign_parking_electric_01a (reach up to 1.55 m, one at 389,350)
+  vehicle family     363 prop_am_gate_fencewire_01_post (reach up to 1.29 m, one at 168,214)
+  vehicle family     335 prop_am_gate_farm_01c_post (reach up to 0.82 m, one at -451,2450)
+  vehicle family     310 prop_am_gate_fencewire_01a (reach up to 4.34 m, one at 228,171)
+  vehicle family     307 prop_am_scrap_car_rim_01a (reach up to 0.31 m, one at 108,384)
+  vehicle family     258 prop_am_gate_fence_wire_03a_post (reach up to 1.21 m, one at 110,473)
+  vehicle family     234 prop_am_truck_sack_01b (reach up to 0.88 m, one at 263,160)
+  vehicle family     230 prop_am_gate_fencechainlink_06a (reach up to 3.45 m, one at 147,329)
+  vehicle family     216 prop_am_gate_farm_04a (reach up to 3.65 m, one at -374,2533)
+  vehicle family     195 prop_am_scrap_car_exhaust_01a (reach up to 2.34 m, one at 318,135)
+  vehicle family     191 prop_am_battery_car_01a (reach up to 0.21 m, one at 107,320)
+  vehicle family     164 prop_am_gate_compound_02b_post (reach up to 1.46 m, one at 804,546)
+  vehicle family     161 prop_am_gate_security_06a (reach up to 1.93 m, one at 138,238)
+  vehicle family     160 prop_am_scrap_car_rim_01b (reach up to 0.32 m, one at 97,4569)
+  vehicle family     154 prop_am_scrap_car_seat_01a (reach up to 0.75 m, one at 331,135)
+  vehicle family     149 prop_am_gate_security_06a_hinge (reach up to 0.89 m, one at 130,263)
+  vehicle family     135 prop_am_scrap_truck_battery_01a (reach up to 0.27 m, one at 103,396)
+  vehicle family     135 prop_am_sign_parking_right_01a (reach up to 1.47 m, one at 62,1173)
+  vehicle family     123 prop_am_sign_truck_01a (reach up to 1.76 m, one at 130,-562)
+  vehicle family     120 prop_am_scrap_truck_tyre_01a (reach up to 0.76 m, one at 481,1504)
+  vehicle family     119 prop_am_car_jack_01a (reach up to 1.48 m, one at 98,359)
+  vehicle family     114 prop_am_gate_fence_wire_03a_r (reach up to 2.49 m, one at 110,473)
+  vehicle family     114 prop_am_gate_stable_02a (reach up to 2.00 m, one at -511,2736)
+  vehicle family     114 prop_am_gate_stable_frame_02a (reach up to 5.27 m, one at -507,2736)
+  vehicle family     113 prop_am_gate_fencechainlink_07a (reach up to 1.25 m, one at 450,182)
+  vehicle family     104 prop_am_sign_reg_parking_police_01a (reach up to 0.99 m, one at 1488,461)
+  vehicle family     103 prop_am_gate_fence_wire_03a_l (reach up to 2.11 m, one at 118,280)
+  vehicle family     103 prop_am_gate_fencechainlink_07a_post (reach up to 0.70 m, one at 450,182)
+  vehicle family     103 prop_am_scrap_car_door_01a (reach up to 0.94 m, one at 303,135)
+  vehicle family     102 prop_am_gate_swing_02a_post (reach up to 0.60 m, one at 276,-407)
+  vehicle family     102 sb_13_am_e_sb_13_carpark_parking_block_cln (reach up to 1.56 m, one at 1430,1360)
+  vehicle family     101 prop_am_gate_swing_02a (reach up to 5.04 m, one at 271,-405)
+  vehicle family     100 prop_am_gate_swing_02a_frame (reach up to 0.63 m, one at 271,-405)
+  vehicle family      98 prop_am_scrap_truck_wheel_01a (reach up to 0.76 m, one at 115,292)
+  vehicle family      97 prop_am_scrap_truck_rim_01a (reach up to 0.56 m, one at 1054,-592)
+  vehicle family      96 prop_am_scrap_truck_rim_01b (reach up to 0.56 m, one at 168,2023)
+  vehicle family      95 prop_am_gate_farm_01c (reach up to 4.62 m, one at -1158,6061)
+  vehicle family      95 prop_am_gate_fence_wire_02a (reach up to 1.96 m, one at 218,510)
+  vehicle family      93 prop_am_sign_parking_left_01a (reach up to 1.47 m, one at 55,1189)
+  vehicle family      91 prefab_am_rodeo_pen_gate (reach up to 5.82 m, one at -3099,4384)
+  vehicle family      91 prop_am_gate_substation_01a_post (reach up to 1.49 m, one at 177,-677)
+  vehicle family      86 prop_am_gate_fencechainlink_01d_post (reach up to 1.89 m, one at 28,149)
+  vehicle family      84 prop_am_gate_fencewire_01b_frame (reach up to 3.68 m, one at 218,510)
+  vehicle family      81 prop_am_car_cleaning_bottle_01a (reach up to 0.10 m, one at 98,363)
+  vehicle family      79 prop_am_carpark_entry_01a (reach up to 0.79 m, one at 396,304)
+  vehicle family      78 prop_am_gate_fencechainlink_02a_post (reach up to 1.43 m, one at 127,396)
+  vehicle family      78 prop_am_gate_fencewire_01d_r (reach up to 2.60 m, one at 116,1206)
+  vehicle family      75 prefab_am_safety_gate_01a (reach up to 2.63 m, one at 1971,1724)
+  vehicle family      75 prop_am_car_jack_02a (reach up to 0.85 m, one at 130,294)
+  vehicle family      72 prop_am_fence_rail_gate_02a_frame (reach up to 1.39 m, one at 483,1326)
+  vehicle family      71 prop_am_gate_fencewood_res_01a (reach up to 1.51 m, one at 69,1208)
+  vehicle family      71 prop_am_gate_fencewood_res_01a_post (reach up to 0.93 m, one at 69,1208)
+  vehicle family      71 prop_am_sign_parking_valet_01a (reach up to 0.65 m, one at 1334,302)
+  vehicle family      70 prop_am_gate_fencechainlink_10_post (reach up to 0.92 m, one at 848,3355)
+  vehicle family      69 prop_am_gate_fence_wire_04a_post (reach up to 0.71 m, one at 1433,938)
+  vehicle family      69 prop_am_scrap_truck_seat_01a (reach up to 0.86 m, one at 120,283)
+  vehicle family      68 prop_am_bollard_parking_01a (reach up to 0.63 m, one at 1495,463)
+  vehicle family      68 prop_am_scrap_truck_susp_01a (reach up to 1.71 m, one at 63,1958)
+  vehicle family      67 prop_am_gate_fencechainlink_01e (reach up to 2.65 m, one at 11,114)
+  vehicle family      67 prop_am_gate_fencewire_01c (reach up to 4.51 m, one at 805,-1870)
+  vehicle family      67 prop_am_gate_fencewire_01d_l (reach up to 2.61 m, one at 112,1205)
+  vehicle family      67 prop_am_gate_yard_03a_post (reach up to 1.60 m, one at 146,335)
+  vehicle family      66 prefab_am_car_crushed_stack_01b (reach up to 3.50 m, one at -2422,1138)
+  vehicle family      66 prop_am_gate_compound_02b_r (reach up to 4.92 m, one at 1466,217)
+  vehicle family      63 prop_am_gate_compound_02b_l (reach up to 4.91 m, one at 955,2200)
+  vehicle family      60 prop_am_gate_fencechainlink_06b (reach up to 6.27 m, one at 500,-1888)
+  vehicle family      57 prop_am_scrap_car_door_01b (reach up to 0.88 m, one at 305,138)
+  vehicle family      56 prop_am_gate_res_06a_hinge (reach up to 0.67 m, one at 464,1352)
+  vehicle family      55 prop_am_chock_airplane_01a (reach up to 0.23 m, one at 1083,3226)
+  vehicle family      52 sb_13_am_e_sb_13_carpark_parking_block_02_cln (reach up to 1.56 m, one at 1427,1313)
+  vehicle family      51 prop_am_sign_reg_parking_reserved_04a (reach up to 0.99 m, one at 1379,2560)
+  vehicle family      50 nm_01_carpark_bollard_cln (reach up to 0.75 m, one at -257,2072)
+placements: reconciliation source=1552583 sum=1552583 payload=696560 scenery_diverted=122440
+map3d: 1675205 distinct scenery placements in 1795 tiles
+map3d scenery census (batched props): 637 vegetation/hydrant/driftwood placements not in the scenery (some may be drawn as buildings), 8 families
+  not in scenery     174 veg_tree_baldcypress_knees (reach up to 2.00 m)
+  not in scenery     128 veg_tree_fallen_pine (reach up to 2.00 m)
+  not in scenery     128 veg_tree_fallen_pine_01_imposter (reach up to 2.00 m)
+  not in scenery      87 veg_tree_baldcypress_knees_01_imposter (reach up to 2.00 m)
+  not in scenery      87 veg_tree_baldcypress_knees_02_imposter (reach up to 2.00 m)
+  not in scenery      13 veg_tree_fallen_pine_01_excon (reach up to 2.00 m)
+  not in scenery      13 veg_tree_fallen_pine_01_excon_imposter (reach up to 2.00 m)
+  not in scenery       7 veg_tree_muscadine_post_01_batchlod (reach up to 2.00 m)
+map3d vehicle census (batched props): 1160 vehicle/aircraft/gate/parking placements, 50 families
+  vehicle family     356 prop_am_sign_reg_parking_reserved_01a_batchlod (reach up to 2.00 m)
+  vehicle family     176 prop_am_sign_parking_payatmeter_01a_batchlod (reach up to 2.00 m)
+  vehicle family     102 prop_am_sign_parking_electric_01a_batchlod (reach up to 2.00 m)
+  vehicle family      98 prop_am_sign_parking_right_01a_batchlod (reach up to 2.00 m)
+  vehicle family      74 prop_am_sign_parking_left_01a_batchlod (reach up to 2.00 m)
+  vehicle family      54 prop_am_sign_truck_01a_batchlod (reach up to 2.00 m)
+  vehicle family      29 prop_am_sign_truck_gradient_01a_batchlod (reach up to 2.00 m)
+  vehicle family      28 prop_am_sign_parking_valet_01a_batchlod (reach up to 2.00 m)
+  vehicle family      24 prop_am_sign_parking_customer_01a_batchlod (reach up to 2.00 m)
+  vehicle family      21 prop_am_bollard_parking_01a_batchlod (reach up to 2.00 m)
+  vehicle family      19 prop_am_sign_reg_parking_reserved_04a_batchlod (reach up to 2.00 m)
+  vehicle family      18 prop_am_sign_parking_02e_batchlod (reach up to 2.00 m)
+  vehicle family      16 prop_am_sign_parking_02f_batchlod (reach up to 2.00 m)
+  vehicle family      15 prop_am_sign_parking_employee_01a_batchlod (reach up to 2.00 m)
+  vehicle family      14 prop_am_sign_reg_parking_reserved_03a_batchlod (reach up to 2.00 m)
+  vehicle family      13 prop_am_sign_reg_parking_police_01a_batchlod (reach up to 2.00 m)
+  vehicle family      10 prop_am_sign_parking_hotelguest_01a_batchlod (reach up to 2.00 m)
+  vehicle family      10 prop_am_sign_parking_vicecity_01a_batchlod (reach up to 2.00 m)
+  vehicle family       9 prop_am_bollard_parking_02a_batchlod (reach up to 2.00 m)
+  vehicle family       7 prop_am_sign_parking_mirror_01a_batchlod (reach up to 2.00 m)
+  vehicle family       7 prop_am_sign_parking_mirror_batch_slod (reach up to 2.00 m)
+  vehicle family       6 prop_am_sign_parking_boattrailer_01a_batchlod (reach up to 2.00 m)
+  vehicle family       5 prop_am_sign_parking_01a_batchlod (reach up to 2.00 m)
+  vehicle family       5 prop_am_sign_parking_mirror_01b_batchlod (reach up to 2.00 m)
+  vehicle family       5 prop_am_sign_reg_parking_reserved_02a_batchlod (reach up to 2.00 m)
+  vehicle family       4 prop_am_sign_cardboard_no_parking_01a_batchlod (reach up to 2.00 m)
+  vehicle family       4 prop_am_sign_rv_parking_l_01a_batchlod (reach up to 2.00 m)
+  vehicle family       3 prop_am_sign_parking_clients_01a_batchlod (reach up to 2.00 m)
+  vehicle family       3 prop_am_sign_rv_parking_r_01a_batchlod (reach up to 2.00 m)
+  vehicle family       2 prop_am_sign_parking_02b_batchlod (reach up to 2.00 m)
+  vehicle family       2 prop_am_sign_parking_head_in_01a_batchlod (reach up to 2.00 m)
+  vehicle family       2 prop_am_sign_parking_hospital_01a_batchlod (reach up to 2.00 m)
+  vehicle family       2 prop_am_sign_parking_seaplane_01a_batchlod (reach up to 2.00 m)
+  vehicle family       1 prop_am_sign_car_stand_01a_batchlod (reach up to 2.00 m)
+  vehicle family       1 prop_am_sign_donovanroeder_parking_01a_batchlod (reach up to 2.00 m)
+  vehicle family       1 prop_am_sign_nb_lel_2_parking_batch_slod (reach up to 2.00 m)
+  vehicle family       1 prop_am_sign_parking_02a_batchlod (reach up to 2.00 m)
+  vehicle family       1 prop_am_sign_parking_02c_batchlod (reach up to 2.00 m)
+  vehicle family       1 prop_am_sign_parking_02d_batchlod (reach up to 2.00 m)
+  vehicle family       1 prop_am_sign_parking_03a_batchlod (reach up to 2.00 m)
+  vehicle family       1 prop_am_sign_parking_autograph_01a_batchlod (reach up to 2.00 m)
+  vehicle family       1 prop_am_sign_parking_autograph_01b_batchlod (reach up to 2.00 m)
+  vehicle family       1 prop_am_sign_parking_oceanbeach_01a_batchlod (reach up to 2.00 m)
+  vehicle family       1 prop_am_sign_parking_permit_01a_batchlod (reach up to 2.00 m)
+  vehicle family       1 prop_am_sign_parking_spl_rural_01a_batchlod (reach up to 2.00 m)
+  vehicle family       1 prop_am_sign_parking_tw3_25_gatea_01a_batchlod (reach up to 2.00 m)
+  vehicle family       1 prop_am_sign_parking_tw3_25_gateb_01a_batchlod (reach up to 2.00 m)
+  vehicle family       1 prop_am_sign_parking_tw3_25_gatec_01a_batchlod (reach up to 2.00 m)
+  vehicle family       1 prop_am_sign_parking_visitor_01a_batchlod (reach up to 2.00 m)
+  vehicle family       1 prop_am_sign_truck_log_01a_batchlod (reach up to 2.00 m)
+map3d roads: 145328 strips from source links, 41675 marked and 64283 parking/access
+island: inputs loaded in 10.5s
+island: 266 roots (1 with detail), 693780 owned payload placements, 2224 absent resources
+PROFILE: detail roots own 23733 of 693780 payload placements
+island root 12,2 coarse guids 0 in 6.1s
+island root 0,13 coarse guids 0 in 6.2s
+island root 1,1 coarse guids 0 in 6.4s
+island root 0,4 coarse guids 1 in 7.2s
+BAKE TIME weld 1.12 ratio 0.00: 281 placements in 2.1 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 3,14 coarse guids 1772 in 8.9s
+island root 9,1 coarse guids 10 in 9.3s
+BAKE TIME weld 0.28 ratio 0.00: 1259 placements in 2.8 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 1.12 ratio 0.00: 623 placements in 1.0 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 12,11 coarse guids 914 in 11.6s
+island root 5,1 coarse guids 102 in 12.0s
+island: 8/266 roots, 29s
+island root 13,2 coarse guids 0 in 6.3s
+island root 7,1 coarse guids 312 in 12.5s
+island root 1,13 coarse guids 3 in 6.7s
+island root 2,1 coarse guids 0 in 7.3s
+island root 4,2 coarse guids 263 in 14.6s
+BAKE TIME weld 1.12 ratio 0.00: 706 placements in 2.3 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 8,2 coarse guids 2686 in 15.9s
+island root 10,1 coarse guids 1 in 6.7s
+island root 6,12 coarse guids 4403 in 16.8s
+island: 16/266 roots, 34s
+BAKE TIME weld 1.12 ratio 0.00: 697 placements in 2.0 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 9,4 coarse guids 2342 in 17.1s
+BAKE TIME weld 0.28 ratio 0.00: 1925 placements in 3.2 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 6,9 coarse guids 5019 in 18.2s
+island root 1,4 coarse guids 8 in 11.0s
+island root 4,14 coarse guids 32 in 9.7s
+island root 13,11 coarse guids 3 in 7.2s
+island root 0,3 coarse guids 2 in 6.6s
+island root 3,1 coarse guids 2 in 7.6s
+island root 11,1 coarse guids 1 in 6.3s
+island: 24/266 roots, 39s
+BAKE TIME weld 0.28 ratio 0.00: 1176 placements in 2.5 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 2,13 coarse guids 147 in 10.6s
+island root 8,1 coarse guids 73 in 12.1s
+island root 0,12 coarse guids 0 in 6.1s
+island root 1,3 coarse guids 0 in 6.2s
+BAKE TIME weld 1.12 ratio 0.00: 276 placements in 1.2 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 1.12 ratio 0.00: 294 placements in 1.5 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 6,1 coarse guids 1198 in 14.9s
+island root 6,3 coarse guids 1501 in 27.0s
+island root 9,2 coarse guids 84 in 11.4s
+island root 12,1 coarse guids 0 in 6.1s
+island: 32/266 roots, 45s
+BAKE TIME weld 0.28 ratio 0.00: 1379 placements in 3.4 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 5,14 coarse guids 336 in 10.5s
+BAKE TIME weld 1.12 ratio 0.00: 190 placements in 1.1 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 5,2 coarse guids 873 in 16.5s
+island root 1,12 coarse guids 0 in 6.5s
+island root 10,4 coarse guids 294 in 14.5s
+BAKE TIME weld 1.12 ratio 0.00: 227 placements in 3.0 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 2,3 coarse guids 154 in 8.5s
+island root 2,4 coarse guids 2041 in 15.6s
+BAKE TIME weld 1.12 ratio 0.00: 1167 placements in 2.4 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 3,13 coarse guids 3 in 11.0s
+island root 13,1 coarse guids 0 in 6.1s
+island: 40/266 roots, 51s
+BAKE TIME weld 0.56 ratio 0.00: 1306 placements in 2.7 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 10,2 coarse guids 3 in 7.5s
+island root 7,12 coarse guids 9850 in 19.0s
+BAKE TIME weld 1.12 ratio 0.00: 1345 placements in 5.3 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 11,17 coarse guids 3 in 6.6s
+island root 8,16 coarse guids 82 in 11.7s
+island root 7,9 coarse guids 19323 in 19.6s
+island root 5,15 coarse guids 17 in 9.5s
+island root 11,4 coarse guids 3 in 7.5s
+island root 2,12 coarse guids 60 in 9.0s
+island: 48/266 roots, 57s
+island root 0,2 coarse guids 1 in 6.1s
+island root 11,2 coarse guids 1 in 6.5s
+island root 12,17 coarse guids 1 in 6.5s
+BAKE TIME weld 1.12 ratio 0.00: 259 placements in 1.1 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 0.28 ratio 0.00: 1165 placements in 1.9 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 6,14 coarse guids 2137 in 15.0s
+BAKE TIME weld 1.12 ratio 0.00: 427 placements in 1.1 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 9,16 coarse guids 50 in 8.6s
+island root 12,4 coarse guids 1 in 6.2s
+island root 4,13 coarse guids 2597 in 10.9s
+island root 3,3 coarse guids 66 in 12.2s
+island: 56/266 roots, 63s
+BAKE TIME weld 1.12 ratio 0.00: 349 placements in 1.2 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 1,2 coarse guids 0 in 6.3s
+BAKE TIME weld 0.28 ratio 0.00: 892 placements in 2.1 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 7,3 coarse guids 1436 in 21.1s
+island root 6,15 coarse guids 214 in 10.4s
+island root 13,17 coarse guids 0 in 6.2s
+BAKE TIME weld 1.12 ratio 0.00: 386 placements in 2.2 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 3,4 coarse guids 1478 in 16.1s
+island root 3,12 coarse guids 77 in 9.6s
+island root 10,16 coarse guids 2 in 6.4s
+island root 13,4 coarse guids 0 in 6.2s
+island: 64/266 roots, 68s
+BAKE TIME weld 0.28 ratio 0.00: 910 placements in 2.3 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 1.12 ratio 0.00: 725 placements in 4.4 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 2,2 coarse guids 5 in 6.5s
+BAKE TIME weld 1.12 ratio 0.00: 1542 placements in 4.6 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 6,2 coarse guids 4440 in 23.0s
+island root 0,18 coarse guids 0 in 6.2s
+island root 8,12 coarse guids 10458 in 19.6s
+BAKE TIME weld 1.12 ratio 0.00: 727 placements in 1.3 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 7,14 coarse guids 2779 in 13.2s
+island root 11,16 coarse guids 0 in 6.6s
+BAKE TIME weld 1.12 ratio 0.00: 2108 placements in 8.7 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 0.56 ratio 0.00: 877 placements in 1.9 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 0,5 coarse guids 5 in 8.8s
+BAKE TIME weld 1.12 ratio 0.00: 1746 placements in 7.5 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 8,9 coarse guids 27119 in 22.9s
+island: 72/266 roots, 78s
+BAKE TIME weld 1.12 ratio 0.00: 320 placements in 1.5 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 1,18 coarse guids 0 in 6.6s
+BAKE TIME weld 1.12 ratio 0.00: 1139 placements in 2.5 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 4,3 coarse guids 2924 in 16.2s
+BAKE TIME weld 1.12 ratio 0.00: 1611 placements in 3.6 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 4,12 coarse guids 2178 in 12.3s
+BAKE TIME weld 1.12 ratio 0.00: 479 placements in 2.5 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 8,10 coarse guids 19496 in 21.3s
+island root 3,2 coarse guids 15 in 9.3s
+island root 7,15 coarse guids 9464 in 14.5s
+island root 8,3 coarse guids 5133 in 15.9s
+island root 5,13 coarse guids 7081 in 18.6s
+island: 80/266 roots, 81s
+island root 12,16 coarse guids 0 in 6.4s
+BAKE TIME weld 1.12 ratio 0.00: 1102 placements in 1.4 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 4,4 coarse guids 1078 in 17.7s
+island root 2,18 coarse guids 0 in 6.2s
+island root 9,12 coarse guids 2558 in 12.9s
+island root 8,14 coarse guids 818 in 12.1s
+BAKE TIME weld 0.28 ratio 0.00: 1192 placements in 3.1 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 13,16 coarse guids 0 in 6.1s
+BAKE TIME weld 1.12 ratio 0.00: 347 placements in 1.2 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 7,2 coarse guids 2413 in 17.3s
+island root 1,5 coarse guids 1352 in 11.4s
+island: 88/266 roots, 89s
+island root 3,18 coarse guids 0 in 6.4s
+island root 10,3 coarse guids 249 in 13.1s
+island root 8,15 coarse guids 1924 in 13.7s
+island root 0,17 coarse guids 0 in 6.3s
+BAKE TIME weld 0.28 ratio 0.00: 1712 placements in 3.4 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 5,12 coarse guids 3329 in 14.6s
+island root 13,15 coarse guids 0 in 6.3s
+BAKE TIME weld 1.12 ratio 0.00: 462 placements in 2.7 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 9,14 coarse guids 39 in 10.3s
+island root 6,13 coarse guids 2293 in 15.8s
+island: 96/266 roots, 97s
+island root 10,12 coarse guids 454 in 11.6s
+island root 9,3 coarse guids 4813 in 16.2s
+island root 5,3 coarse guids 1536 in 18.8s
+BAKE TIME weld 1.12 ratio 0.00: 3475 placements in 9.2 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 4,18 coarse guids 0 in 7.3s
+BAKE TIME weld 1.12 ratio 0.00: 2285 placements in 6.0 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 0.28 ratio 0.00: 1864 placements in 3.3 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 9,9 coarse guids 19368 in 21.9s
+island root 1,17 coarse guids 4 in 6.5s
+island root 10,10 coarse guids 10748 in 20.6s
+island root 11,3 coarse guids 2 in 7.4s
+island: 104/266 roots, 100s
+island root 0,16 coarse guids 0 in 6.2s
+island root 12,12 coarse guids 3 in 7.5s
+island root 9,15 coarse guids 44 in 8.7s
+BAKE TIME weld 1.12 ratio 0.00: 614 placements in 3.0 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 5,4 coarse guids 1410 in 18.4s
+island root 10,14 coarse guids 0 in 7.1s
+island root 2,5 coarse guids 12015 in 15.3s
+island root 11,14 coarse guids 0 in 6.3s
+BAKE TIME weld 0.28 ratio 0.00: 1270 placements in 2.1 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 11,12 coarse guids 142 in 8.5s
+island: 112/266 roots, 105s
+island root 5,18 coarse guids 0 in 7.2s
+island root 2,17 coarse guids 54 in 6.3s
+island root 12,3 coarse guids 0 in 6.1s
+island root 3,11 coarse guids 282 in 9.9s
+island root 1,16 coarse guids 42 in 6.2s
+island root 10,15 coarse guids 0 in 7.2s
+island root 12,14 coarse guids 0 in 6.2s
+BAKE TIME weld 0.56 ratio 0.00: 1876 placements in 3.2 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 1.12 ratio 0.00: 365 placements in 1.6 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 3,16 coarse guids 4090 in 8.4s
+island: 120/266 roots, 112s
+BAKE TIME weld 1.12 ratio 0.00: 941 placements in 3.4 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 3,17 coarse guids 102 in 7.0s
+island root 6,18 coarse guids 0 in 7.9s
+island root 7,13 coarse guids 14923 in 17.7s
+BAKE TIME weld 1.12 ratio 0.00: 1651 placements in 4.6 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 1.12 ratio 0.00: 259 placements in 1.1 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 2,16 coarse guids 1480 in 7.9s
+island root 10,9 coarse guids 7235 in 16.1s
+island root 0,7 coarse guids 83 in 10.2s
+island root 11,15 coarse guids 0 in 6.6s
+island root 9,18 coarse guids 0 in 6.4s
+island: 128/266 roots, 116s
+island root 13,14 coarse guids 0 in 6.3s
+BAKE TIME weld 1.12 ratio 0.00: 1434 placements in 6.7 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 11,10 coarse guids 13524 in 18.4s
+island root 6,4 coarse guids 1890 in 16.6s
+island root 4,11 coarse guids 3396 in 12.8s
+BAKE TIME weld 1.12 ratio 0.00: 1346 placements in 4.7 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 0.28 ratio 0.00: 766 placements in 2.7 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 3,5 coarse guids 8166 in 17.2s
+island root 6,17 coarse guids 156 in 12.1s
+island root 7,18 coarse guids 68 in 8.6s
+island root 10,18 coarse guids 0 in 6.3s
+island: 136/266 roots, 122s
+island root 12,15 coarse guids 0 in 6.6s
+island root 0,15 coarse guids 1 in 6.4s
+island root 4,16 coarse guids 971 in 11.2s
+island root 4,17 coarse guids 678 in 11.7s
+island root 5,16 coarse guids 731 in 10.2s
+island root 1,7 coarse guids 434 in 10.9s
+BAKE TIME weld 0.28 ratio 0.00: 1352 placements in 4.0 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 11,18 coarse guids 0 in 6.3s
+island root 1,15 coarse guids 2 in 6.6s
+island: 144/266 roots, 129s
+BAKE TIME weld 1.12 ratio 0.00: 254 placements in 1.0 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 12,10 coarse guids 1227 in 11.7s
+BAKE TIME weld 1.12 ratio 0.00: 500 placements in 5.1 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 7,17 coarse guids 11 in 12.4s
+island root 8,13 coarse guids 7187 in 19.9s
+BAKE TIME weld 1.12 ratio 0.00: 251 placements in 1.1 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 12,18 coarse guids 0 in 6.4s
+island root 5,11 coarse guids 4021 in 15.8s
+island root 5,17 coarse guids 909 in 13.4s
+island root 2,15 coarse guids 137 in 6.7s
+island root 6,16 coarse guids 2261 in 11.2s
+island: 152/266 roots, 136s
+island root 8,17 coarse guids 0 in 10.5s
+BAKE TIME weld 1.12 ratio 0.00: 340 placements in 1.8 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 7,0 coarse guids 18 in 11.0s
+island root 13,10 coarse guids 3 in 7.3s
+island root 7,4 coarse guids 3196 in 18.0s
+island root 2,7 coarse guids 336 in 11.0s
+BAKE TIME weld 1.12 ratio 0.00: 2043 placements in 10.8 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 1.12 ratio 0.00: 365 placements in 1.1 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 11,9 coarse guids 19430 in 23.5s
+island root 4,5 coarse guids 2968 in 18.7s
+island root 12,13 coarse guids 2 in 6.4s
+island: 160/266 roots, 140s
+BAKE TIME weld 1.12 ratio 0.00: 209 placements in 2.1 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 13,18 coarse guids 0 in 6.1s
+island root 3,8 coarse guids 5533 in 17.4s
+island root 9,17 coarse guids 0 in 7.1s
+island root 3,15 coarse guids 536 in 7.1s
+island root 0,11 coarse guids 0 in 6.3s
+island root 9,13 coarse guids 709 in 10.1s
+island root 1,11 coarse guids 5 in 8.3s
+island root 8,0 coarse guids 5 in 9.0s
+island: 168/266 roots, 146s
+island root 13,13 coarse guids 0 in 6.2s
+BAKE TIME weld 0.28 ratio 0.00: 6513 placements in 16.1 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 1.12 ratio 0.00: 494 placements in 1.5 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 7,16 coarse guids 4287 in 13.0s
+island root 0,14 coarse guids 0 in 6.3s
+island root 10,17 coarse guids 2 in 6.9s
+island root 4,15 coarse guids 36 in 9.0s
+island root 12,9 coarse guids 1962 in 11.3s
+BAKE TIME weld 1.12 ratio 0.00: 337 placements in 1.8 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 1.12 ratio 0.00: 572 placements in 2.2 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 8,4 coarse guids 2912 in 13.8s
+island root 1,14 coarse guids 6 in 6.9s
+island: 176/266 roots, 152s
+island root 6,11 coarse guids 5972 in 17.1s
+island root 3,7 coarse guids 8725 in 15.0s
+island root 10,13 coarse guids 39 in 8.4s
+island root 9,0 coarse guids 1 in 6.9s
+island root 2,11 coarse guids 9 in 9.7s
+BAKE TIME weld 1.12 ratio 0.00: 236 placements in 1.5 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 4,8 coarse guids 2866 in 12.6s
+island root 5,5 coarse guids 2860 in 15.7s
+island root 3,0 coarse guids 0 in 6.4s
+island: 184/266 roots, 156s
+island root 0,10 coarse guids 3 in 7.3s
+island root 11,0 coarse guids 0 in 6.2s
+BAKE TIME weld 0.42 ratio 0.00: 6513 placements in 10.2 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 10,0 coarse guids 0 in 6.2s
+island root 11,13 coarse guids 2 in 6.7s
+island root 2,0 coarse guids 0 in 6.2s
+island root 11,5 coarse guids 1 in 8.3s
+island root 4,0 coarse guids 2 in 6.9s
+island root 1,0 coarse guids 0 in 11.6s
+island: 192/266 roots, 163s
+island root 2,14 coarse guids 10 in 16.5s
+BAKE TIME weld 1.12 ratio 0.00: 98 placements in 1.1 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 13,0 coarse guids 0 in 6.2s
+BAKE TIME weld 1.12 ratio 0.00: 391 placements in 1.5 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 6,0 coarse guids 4 in 9.7s
+island root 4,7 coarse guids 1978 in 13.5s
+island root 12,5 coarse guids 5 in 6.8s
+island root 1,10 coarse guids 51 in 10.4s
+island root 7,11 coarse guids 5456 in 14.6s
+BAKE TIME weld 0.56 ratio 0.00: 6513 placements in 10.0 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 0,1 coarse guids 0 in 6.4s
+island: 200/266 roots, 169s
+BAKE TIME weld 1.12 ratio 0.00: 453 placements in 1.4 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 5,8 coarse guids 2616 in 15.6s
+BAKE TIME weld 1.12 ratio 0.00: 3939 placements in 10.3 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 1.12 ratio 0.00: 417 placements in 1.8 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 6,5 coarse guids 5804 in 16.7s
+BAKE TIME weld 1.12 ratio 0.00: 1140 placements in 2.6 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 11,8 coarse guids 18250 in 22.5s
+island root 13,5 coarse guids 0 in 6.7s
+island root 7,5 coarse guids 7496 in 17.4s
+island root 4,10 coarse guids 3820 in 15.3s
+BAKE TIME weld 1.12 ratio 0.00: 490 placements in 2.7 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 2,10 coarse guids 429 in 10.9s
+island root 8,7 coarse guids 9177 in 19.8s
+island: 208/266 roots, 179s
+BAKE TIME weld 1.12 ratio 0.00: 835 placements in 2.0 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 1.12 ratio 0.00: 598 placements in 3.8 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 5,7 coarse guids 3676 in 15.6s
+island root 6,10 coarse guids 4556 in 19.2s
+BAKE TIME weld 1.12 ratio 0.00: 3429 placements in 7.5 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 9,11 coarse guids 13083 in 21.3s
+island root 0,6 coarse guids 136 in 11.2s
+BAKE TIME weld 1.12 ratio 0.00: 218 placements in 1.6 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 12,8 coarse guids 2455 in 12.5s
+island root 12,7 coarse guids 141 in 11.5s
+BAKE TIME weld 1.12 ratio 0.00: 320 placements in 1.9 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 1.12 ratio 0.00: 1816 placements in 7.3 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 5,10 coarse guids 3062 in 19.0s
+island root 9,5 coarse guids 4942 in 21.0s
+island: 216/266 roots, 187s
+BAKE TIME weld 1.12 ratio 0.00: 397 placements in 1.1 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 8,11 coarse guids 16272 in 22.0s
+island root 8,5 coarse guids 1345 in 15.8s
+island root 6,8 coarse guids 1773 in 17.8s
+island root 1,9 coarse guids 115 in 10.6s
+BAKE TIME weld 1.12 ratio 0.00: 1437 placements in 3.6 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 1.12 ratio 0.00: 835 placements in 2.3 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 10,11 coarse guids 7427 in 18.4s
+island root 3,10 coarse guids 4840 in 18.3s
+BAKE TIME weld 1.12 ratio 0.00: 413 placements in 1.8 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 13,7 coarse guids 2 in 6.6s
+island root 13,8 coarse guids 2 in 7.3s
+island: 224/266 roots, 193s
+BAKE TIME weld 0.56 ratio 0.00: 3697 placements in 5.0 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 1,6 coarse guids 5 in 11.1s
+BAKE TIME weld 1.12 ratio 0.00: 1207 placements in 4.4 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 1.12 ratio 0.00: 248 placements in 1.2 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 6,7 coarse guids 6125 in 16.9s
+BAKE TIME weld 1.12 ratio 0.00: 1287 placements in 5.7 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 8,8 coarse guids 17360 in 14.8s
+island root 0,8 coarse guids 6 in 10.7s
+BAKE TIME weld 1.12 ratio 0.00: 969 placements in 2.9 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 2,9 coarse guids 4614 in 15.2s
+BAKE TIME weld 1.12 ratio 0.00: 724 placements in 4.8 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 1.12 ratio 0.00: 1766 placements in 4.9 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 7,10 coarse guids 8054 in 25.5s
+island root 5,0 coarse guids 8 in 53.9s
+BAKE TIME weld 1.12 ratio 0.00: 433 placements in 2.5 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 13,9 coarse guids 2 in 57.5s
+island: 232/266 roots, 208s
+island root 10,7 coarse guids 6395 in 21.0s
+BAKE TIME weld 1.12 ratio 0.00: 2079 placements in 9.1 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 1.12 ratio 0.00: 1989 placements in 5.9 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 5,6 coarse guids 5687 in 17.8s
+island root 11,11 coarse guids 6579 in 19.9s
+island root 2,6 coarse guids 1028 in 15.2s
+island root 9,8 coarse guids 28149 in 24.5s
+island root 4,6 coarse guids 3345 in 16.7s
+BAKE TIME weld 1.12 ratio 0.00: 1137 placements in 5.5 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 1.12 ratio 0.00: 342 placements in 1.2 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 0,9 coarse guids 4 in 21.6s
+BAKE TIME weld 1.12 ratio 0.00: 1300 placements in 4.9 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 1.12 ratio 0.00: 4984 placements in 18.6 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 8,6 coarse guids 4121 in 17.9s
+island: 240/266 roots, 215s
+island root 1,8 coarse guids 320 in 13.1s
+island root 9,6 coarse guids 6995 in 23.7s
+island root 9,7 coarse guids 11886 in 36.9s
+BAKE TIME weld 1.12 ratio 0.00: 472 placements in 2.2 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 7,7 coarse guids 5138 in 19.4s
+island root 3,6 coarse guids 13355 in 24.8s
+island root 13,6 coarse guids 0 in 3.8s
+island root 12,6 coarse guids 4 in 5.7s
+island root 11,6 coarse guids 306 in 7.5s
+island: 248/266 roots, 220s
+island root 2,8 coarse guids 1205 in 12.0s
+island root 4,9 coarse guids 1501 in 12.3s
+BAKE TIME weld 1.68 ratio 0.00: 4984 placements in 8.4 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 9,10 detail guids 23733 in 206.7s
+BAKE TIME weld 1.12 ratio 0.00: 1360 placements in 5.4 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 5,9 coarse guids 3472 in 9.6s
+island root 3,9 coarse guids 9880 in 20.5s
+BAKE TIME weld 1.12 ratio 0.00: 1606 placements in 4.8 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+BAKE TIME weld 1.12 ratio 0.00: 1520 placements in 6.3 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 10,8 coarse guids 8942 in 14.0s
+island root 11,7 coarse guids 8332 in 16.9s
+island root 0,0 coarse guids 0 in 1.4s
+island: 256/266 roots, 225s
+BAKE TIME weld 1.12 ratio 0.00: 1474 placements in 4.2 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 10,6 coarse guids 7151 in 10.5s
+BAKE TIME weld 1.12 ratio 0.00: 219 placements in 1.1 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 6,6 coarse guids 4422 in 24.5s
+BAKE TIME weld 1.12 ratio 0.00: 422 placements in 1.6 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 10,5 coarse guids 3143 in 40.8s
+BAKE TIME weld 1.12 ratio 0.00: 1119 placements in 4.7 s, measure 0.0 s, decimate 0.0 s over 0 models, slowest 0.00 s 
+island root 7,6 coarse guids 10949 in 38.1s
+island root 7,8 coarse guids 6477 in 56.4s
+island root 13,3 coarse guids 0 in 125.4s
+island root 12,0 coarse guids 0 in 74.7s
+island root 13,12 coarse guids 1 in 130.6s
+island: 264/266 roots, 232s
+island root 8,18 coarse guids 0 in 109.7s
+island root 4,1 coarse guids 5 in 193.8s
+island: 266/266 roots, 232s
+ISLAND NODES: L0 266 (1618195 tris, max 110095), L1 4 (936130 tris), L2 16 (12277995 tris, 6394 scenery)
+ISLAND GATES: recon 1552583/1552583 owned 693780 = roots 693780 (+1953 tv/pylon, 827 off-grid), structures 30442, absent 2224, over_budget 0, roots_tris 1618195/3000000
+PROFILE: wall 232.0s, 3152.7s thread time in phases (16 threads)
+PROFILE: ground.prepare_block       307.5s   9.8%      785 calls     391.8 ms/call
+PROFILE: ground.rasterize           756.5s  24.0%     4256 calls     177.7 ms/call
+PROFILE: ground.tile               1249.8s  39.6%     4256 calls     293.7 ms/call
+PROFILE: ground.downsample          105.1s   3.3%     1330 calls      79.0 ms/call
+PROFILE: payload.bake1              394.5s  12.5%      286 calls    1379.2 ms/call
+PROFILE: payload.rebake              29.4s   0.9%        3 calls    9802.8 ms/call
+PROFILE: (in bake) tmc.read         149.9s   4.8%    48189 calls       3.1 ms/call
+PROFILE: write.t3                    13.2s   0.4%      286 calls      46.2 ms/call
+PROFILE: write.webp                 296.0s   9.4%      286 calls    1034.8 ms/call
+PROFILE: write.height                 0.6s   0.0%      286 calls       2.2 ms/call
+PROFILE: write.scenery                0.1s   0.0%       16 calls       4.3 ms/call
+PROFILE: node.lanes                   0.1s   0.0%      286 calls       0.2 ms/call
+PROFILE: (in block) tmc.read        187.0s   5.9%    56709 calls       3.3 ms/call
+PROFILE: (in block) looks            11.9s   0.4%    34436 calls       0.3 ms/call
+ISLAND BAKE: 286 nodes, 288577894 bytes in C:\Users\themi\AIScratch\turf-editor\retopo\grid\map3d\island, 232.0s

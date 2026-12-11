@@ -1,0 +1,190 @@
+placements: duplicate = 3710
+placements: excluded = 1277959
+placements: records = 1552583
+placements: small_or_scoped = 169207
+placements: structure = 53486
+placements: terrain = 45013
+placements: unnamed = 581
+placements: sky shells excluded = 182 records, 13 names: dn_20_int_hse_14_exterior x1 (lowest z 94), dn_31_jason_exterior x1 (lowest z 250), fh_shl_07_cave_lightbox x1 (lowest z 123), int_ufo_exterior_shell x1 (lowest z 150), prop_am_alarm_exterior_01a x18 (lowest z 41), prop_am_alarm_exterior_02a x17 (lowest z 43), prop_am_alarm_exterior_03a x4 (lowest z 41), prop_am_alarm_exterior_04a x37 (lowest z 40), prop_am_alarm_exterior_05a x71 (lowest z 40), prop_am_alarm_exterior_06a x22 (lowest z 40), prop_am_bk04_lightbox_01a x1 (lowest z 163), prop_am_bk04_lightbox_01b x4 (lowest z 163), prop_am_bk04_lightbox_01c x4 (lowest z 163)
+placements: reconciliation source=1552583 sum=1552583 payload=0 scenery_diverted=0
+island 3D: 2725 detailed tiles, 74952 resources before cache reuse
+island 3D: 6154 resources re-pulled for pool and fountain water
+ingest: 74952 resources needed, 4424 already cached, 70528 to extract
+ingest: 138 batches, 6 parallel workers
+ingest: sixng help: Extract entries matching a filter from one archive
+ingest: sixng help: 
+ingest: sixng help: Usage: sixng.exe extract [OPTIONS] --out <OUT> <ARCHIVE>
+ingest: sixng help: 
+ingest: sixng help: Arguments:
+ingest: sixng help:   <ARCHIVE>  
+ingest: sixng help: 
+ingest: sixng help: Options:
+ingest: sixng help:       --game <GAME>                  Game install root (required: this flag, SIXNG_GAME, or the folder saved by sixng-gui) [env: SIXNG_GAME=]
+ingest: sixng help:       --kind <KIND>                  Entry kind(s): resource, rageobj, xml, rbf, pso, gfx, dds, png, text, bin
+ingest: sixng help:       --rtype <RTYPE>                Resource type(s) from names: dr (drawable), ft (fragment), dd (drawable dict), txd, ...
+ingest: sixng help:       --work <WORK>                  Work dir (indexes live in <work>/index) [env: SIXNG_WORK=] [default: work]
+ingest: sixng help:       --name <NAME>                  Regex on recovered name (or id)
+ingest: sixng help:       --quiet                        Suppress progress events on stderr
+ingest: sixng help:       --exclude-name <EXCLUDE_NAME>  Regex on name to exclude
+ingest: sixng help:       --pretty                       Pretty-print JSON output
+ingest: sixng help:       --id <ID>                      Exact entry id(s) ("levels.rpf@1a2b3c") or hex offsets
+ingest: sixng help:       --id-file <ID_FILE>            File with entry ids, one per line (blank lines and # comments ignored); combined with --id
+ingest: sixng help:       --min-size <MIN_SIZE>          Minimum decompressed size in bytes [default: 0]
+ingest: sixng help:       --limit <LIMIT>                
+ingest: sixng help:       --bbox <BBOX>                  World region "minx,miny,maxx,maxy" (RAGE metres) for collision, navmesh, placements and lights
+ingest: sixng help:   -o, --out <OUT>                    Output directory
+ingest: sixng help:       --tex <TEX>                    Texture output: png, dds, or both [default: png]
+ingest: sixng help:       --raw                          Also dump decompressed resource bytes
+ingest: sixng help:       --force                        Re-export items whose outputs already exist, shared textures included
+ingest: sixng help:       --no-embedded-textures         Don't export textures embedded in models
+ingest: sixng help:       --dry-run                      Only print the selection and size estimate
+ingest: sixng help:       --body-shape <BODY_SHAPE>      Body shape for ped clothing, e.g. "gcweightbelly=0.5,gcmusclechest=1" (gcweight* -1..1, gcmuscle* 0..1, gcbutt, gcbreasts; allweight=v and allmuscle=v set a whole group). Poses the shared ped skeleton with the game's body-shape rig; needs packs.rpf and anim.rpf indexed
+ingest: sixng help:       --head-skin <HEAD_SKIN>        Face variant for ped heads (0 = first). Heads get the face the game links to them, or one of the faces of the same sex, body type and ethnicity; model.json `head_skin.count` says how many there are [default: 0]
+ingest: sixng help:       --coat <ANIMAL_COAT>           Animal coat variation (`partskin`: 0 = default, 1+ cycles through material preset coat variations; wraps around) [default: 0]
+ingest: sixng help:       --paint <PAINT>                Body colour of car-paint materials as sRGB hex (RRGGBB, or AARRGGBB as `sixng vehicles` lists it; alpha ignored). Without it paint is a neutral grey
+ingest: sixng help:       --lod <LOD>                    LOD level(s) to export: a number (0 = highest detail, 1, 2, 3), comma-separated list (e.g. "1,2"), or "all". Without it, extract writes every populated internal LOD of each selected entry
+ingest: sixng help:       --obj                          Also write Wavefront .obj + .mtl beside each exported .glb (mesh and materials only; OBJ has no skeleton, skin weights, or animation)
+ingest: sixng help:       --raw-textures                 Also save original unbaked mip-0 source textures (base maps, decals, overlays, under-layers, and fabric sources) into a `raw_textures/` subfolder with `manifest.json`
+ingest: sixng help:       --bake-res <BAKE_RES>          Minimum target resolution for baked diffuse, normal, MR, stitch, decal, skin-overlay, and hair-underlayer textures: `auto` (default), `1k`, `2k`, `4k`, or `8k` (also accepts `1024`/`2048`/`4096`/`8192`). Leaves raw unbaked textures and lossless `.dds` exports untouched [default: auto]
+ingest: sixng help:   -h, --help                         Print help
+ingest: batch 1/138 done, 4779 reduced, 1076235 glass triangles, 248s elapsed, ~33983s left
+ingest: batch 2/138 done, 4779 reduced, 1076235 glass triangles, 248s elapsed, ~16867s left
+ingest: batch 3/138 done, 4779 reduced, 1076235 glass triangles, 248s elapsed, ~11162s left
+ingest: batch 4/138 done, 4779 reduced, 1076235 glass triangles, 248s elapsed, ~8310s left
+ingest: batch 5/138 done, 4779 reduced, 1076235 glass triangles, 248s elapsed, ~6598s left
+ingest: batch 6/138 done, 4779 reduced, 1076235 glass triangles, 248s elapsed, ~5457s left
+ingest: batch 7/138 done, 5291 reduced, 1166488 glass triangles, 317s elapsed, ~5933s left
+ingest: batch 8/138 done, 8363 reduced, 1879301 glass triangles, 426s elapsed, ~6923s left
+ingest: batch 9/138 done, 8363 reduced, 1879301 glass triangles, 426s elapsed, ~6108s left
+ingest: batch 11/138 done, 8363 reduced, 1879301 glass triangles, 426s elapsed, ~4920s left
+ingest: batch 12/138 done, 8363 reduced, 1879301 glass triangles, 426s elapsed, ~4474s left
+ingest: batch 10/138 done, 8363 reduced, 1879301 glass triangles, 426s elapsed, ~5455s left
+ingest: batch 13/138 done, 8363 reduced, 1879301 glass triangles, 428s elapsed, ~4115s left
+ingest: batch 14/138 done, 8873 reduced, 1879597 glass triangles, 501s elapsed, ~4437s left
+ingest: batch 15/138 done, 11945 reduced, 2157934 glass triangles, 565s elapsed, ~4636s left
+ingest: batch 16/138 done, 11945 reduced, 2157934 glass triangles, 565s elapsed, ~4312s left
+ingest: batch 17/138 done, 11945 reduced, 2157934 glass triangles, 566s elapsed, ~4030s left
+ingest: batch 18/138 done, 11945 reduced, 2157934 glass triangles, 566s elapsed, ~3775s left
+ingest: batch 19/138 done, 11945 reduced, 2157934 glass triangles, 571s elapsed, ~3576s left
+ingest: batch 20/138 done, 12457 reduced, 2163365 glass triangles, 615s elapsed, ~3629s left
+ingest: batch 21/138 done, 15017 reduced, 2302319 glass triangles, 690s elapsed, ~3847s left
+ingest: batch 22/138 done, 15017 reduced, 2302319 glass triangles, 699s elapsed, ~3684s left
+ingest: batch 23/138 done, 15017 reduced, 2302319 glass triangles, 700s elapsed, ~3500s left
+ingest: batch 24/138 done, 15017 reduced, 2302319 glass triangles, 708s elapsed, ~3362s left
+ingest: batch 25/138 done, 15017 reduced, 2302319 glass triangles, 712s elapsed, ~3217s left
+ingest: batch 26/138 done, 15017 reduced, 2302319 glass triangles, 712s elapsed, ~3069s left
+ingest: batch 27/138 done, 16041 reduced, 2330952 glass triangles, 760s elapsed, ~3125s left
+ingest: batch 28/138 done, 17576 reduced, 2369816 glass triangles, 821s elapsed, ~3224s left
+ingest: batch 29/138 done, 18599 reduced, 2630232 glass triangles, 868s elapsed, ~3263s left
+ingest: batch 30/138 done, 18599 reduced, 2630232 glass triangles, 876s elapsed, ~3152s left
+ingest: batch 31/138 done, 18599 reduced, 2630232 glass triangles, 876s elapsed, ~3024s left
+ingest: batch 32/138 done, 19111 reduced, 2658395 glass triangles, 892s elapsed, ~2955s left
+ingest: batch 33/138 done, 19111 reduced, 2658395 glass triangles, 914s elapsed, ~2909s left
+ingest: batch 34/138 done, 19111 reduced, 2658395 glass triangles, 930s elapsed, ~2844s left
+ingest: batch 35/138 done, 22182 reduced, 2805304 glass triangles, 995s elapsed, ~2927s left
+ingest: batch 36/138 done, 22182 reduced, 2805304 glass triangles, 997s elapsed, ~2825s left
+ingest: batch 37/138 done, 22182 reduced, 2805304 glass triangles, 997s elapsed, ~2722s left
+ingest: batch 38/138 done, 22182 reduced, 2805304 glass triangles, 1005s elapsed, ~2645s left
+ingest: batch 39/138 done, 23206 reduced, 2808450 glass triangles, 1025s elapsed, ~2602s left
+ingest: batch 40/138 done, 23206 reduced, 2808450 glass triangles, 1040s elapsed, ~2547s left
+ingest: batch 41/138 done, 23718 reduced, 2815368 glass triangles, 1052s elapsed, ~2489s left
+ingest: batch 42/138 done, 23718 reduced, 2815368 glass triangles, 1058s elapsed, ~2419s left
+ingest: batch 43/138 done, 24742 reduced, 2889955 glass triangles, 1104s elapsed, ~2439s left
+ingest: batch 44/138 done, 25254 reduced, 2932833 glass triangles, 1161s elapsed, ~2479s left
+ingest: batch 45/138 done, 25254 reduced, 2932833 glass triangles, 1184s elapsed, ~2447s left
+ingest: batch 46/138 done, 26790 reduced, 3074315 glass triangles, 1209s elapsed, ~2417s left
+ingest: batch 47/138 done, 27302 reduced, 3197200 glass triangles, 1225s elapsed, ~2371s left
+ingest: batch 48/138 done, 27302 reduced, 3197200 glass triangles, 1225s elapsed, ~2296s left
+ingest: batch 49/138 done, 27302 reduced, 3197200 glass triangles, 1226s elapsed, ~2227s left
+ingest: batch 50/138 done, 27814 reduced, 3216093 glass triangles, 1243s elapsed, ~2187s left
+ingest: batch 51/138 done, 27814 reduced, 3216093 glass triangles, 1249s elapsed, ~2131s left
+ingest: batch 52/138 done, 29862 reduced, 3324426 glass triangles, 1286s elapsed, ~2127s left
+ingest: batch 53/138 done, 29862 reduced, 3324426 glass triangles, 1294s elapsed, ~2075s left
+ingest: batch 54/138 done, 29862 reduced, 3324426 glass triangles, 1294s elapsed, ~2014s left
+ingest: batch 55/138 done, 29862 reduced, 3324426 glass triangles, 1294s elapsed, ~1953s left
+ingest: batch 56/138 done, 32934 reduced, 3330610 glass triangles, 1556s elapsed, ~2278s left
+ingest: batch 57/138 done, 32934 reduced, 3330610 glass triangles, 1556s elapsed, ~2211s left
+ingest: batch 58/138 done, 32934 reduced, 3330610 glass triangles, 1556s elapsed, ~2146s left
+ingest: batch 59/138 done, 32934 reduced, 3330610 glass triangles, 1556s elapsed, ~2084s left
+ingest: batch 61/138 done, 32934 reduced, 3330610 glass triangles, 1556s elapsed, ~1964s left
+ingest: batch 60/138 done, 32934 reduced, 3330610 glass triangles, 1556s elapsed, ~2023s left
+ingest: batch 62/138 done, 33958 reduced, 3330610 glass triangles, 1669s elapsed, ~2046s left
+ingest: batch 63/138 done, 34469 reduced, 3330610 glass triangles, 1697s elapsed, ~2021s left
+ingest: batch 64/138 done, 34469 reduced, 3330610 glass triangles, 1714s elapsed, ~1982s left
+ingest: batch 65/138 done, 35493 reduced, 3342784 glass triangles, 1756s elapsed, ~1973s left
+ingest: batch 66/138 done, 35493 reduced, 3342784 glass triangles, 1757s elapsed, ~1917s left
+ingest: batch 67/138 done, 36005 reduced, 3343984 glass triangles, 1791s elapsed, ~1898s left
+ingest: batch 68/138 done, 37541 reduced, 3343984 glass triangles, 1979s elapsed, ~2038s left
+ingest: batch 69/138 done, 37541 reduced, 3343984 glass triangles, 1980s elapsed, ~1980s left
+ingest: batch 70/138 done, 37541 reduced, 3343984 glass triangles, 1980s elapsed, ~1923s left
+ingest: batch 71/138 done, 39077 reduced, 3343990 glass triangles, 2096s elapsed, ~1978s left
+ingest: batch 72/138 done, 39077 reduced, 3343990 glass triangles, 2096s elapsed, ~1922s left
+ingest: batch 73/138 done, 39077 reduced, 3343990 glass triangles, 2097s elapsed, ~1867s left
+ingest: batch 74/138 done, 40613 reduced, 3349166 glass triangles, 2265s elapsed, ~1959s left
+ingest: batch 75/138 done, 41125 reduced, 3349166 glass triangles, 2294s elapsed, ~1927s left
+ingest: batch 76/138 done, 41125 reduced, 3349166 glass triangles, 2294s elapsed, ~1872s left
+ingest: batch 77/138 done, 41125 reduced, 3349166 glass triangles, 2300s elapsed, ~1822s left
+ingest: batch 78/138 done, 42149 reduced, 3361062 glass triangles, 2356s elapsed, ~1812s left
+ingest: batch 79/138 done, 42149 reduced, 3361062 glass triangles, 2356s elapsed, ~1760s left
+ingest: batch 80/138 done, 42661 reduced, 3362869 glass triangles, 2450s elapsed, ~1776s left
+ingest: batch 81/138 done, 45732 reduced, 3367150 glass triangles, 2627s elapsed, ~1849s left
+ingest: batch 82/138 done, 45732 reduced, 3367150 glass triangles, 2627s elapsed, ~1794s left
+ingest: batch 83/138 done, 45732 reduced, 3367150 glass triangles, 2627s elapsed, ~1741s left
+ingest: batch 84/138 done, 45732 reduced, 3367150 glass triangles, 2627s elapsed, ~1689s left
+ingest: batch 85/138 done, 45732 reduced, 3367150 glass triangles, 2627s elapsed, ~1638s left
+ingest: batch 86/138 done, 45732 reduced, 3367150 glass triangles, 2627s elapsed, ~1589s left
+ingest: batch 87/138 done, 46756 reduced, 3369950 glass triangles, 2771s elapsed, ~1624s left
+ingest: batch 88/138 done, 46756 reduced, 3369950 glass triangles, 2779s elapsed, ~1579s left
+ingest: batch 89/138 done, 47268 reduced, 3377242 glass triangles, 2816s elapsed, ~1550s left
+ingest: batch 90/138 done, 48803 reduced, 3386547 glass triangles, 2923s elapsed, ~1559s left
+ingest: batch 91/138 done, 48803 reduced, 3386547 glass triangles, 2923s elapsed, ~1510s left
+ingest: batch 92/138 done, 48803 reduced, 3386547 glass triangles, 2923s elapsed, ~1461s left
+ingest: batch 93/138 done, 49315 reduced, 3427567 glass triangles, 2954s elapsed, ~1429s left
+ingest: batch 94/138 done, 49827 reduced, 3427567 glass triangles, 3034s elapsed, ~1420s left
+ingest: batch 95/138 done, 50338 reduced, 3427567 glass triangles, 3093s elapsed, ~1400s left
+ingest: batch 96/138 done, 51874 reduced, 3427750 glass triangles, 3258s elapsed, ~1425s left
+ingest: batch 97/138 done, 51874 reduced, 3427750 glass triangles, 3258s elapsed, ~1377s left
+ingest: batch 98/138 done, 51874 reduced, 3427750 glass triangles, 3293s elapsed, ~1344s left
+ingest: batch 99/138 done, 52386 reduced, 3427750 glass triangles, 3334s elapsed, ~1313s left
+ingest: batch 100/138 done, 52898 reduced, 3427750 glass triangles, 3392s elapsed, ~1289s left
+ingest: batch 101/138 done, 53410 reduced, 3427750 glass triangles, 3443s elapsed, ~1261s left
+ingest: batch 102/138 done, 53922 reduced, 3427750 glass triangles, 3494s elapsed, ~1233s left
+ingest: batch 103/138 done, 54433 reduced, 3427750 glass triangles, 3555s elapsed, ~1208s left
+ingest: batch 104/138 done, 55457 reduced, 3427750 glass triangles, 3610s elapsed, ~1180s left
+ingest: batch 105/138 done, 55457 reduced, 3427750 glass triangles, 3610s elapsed, ~1135s left
+ingest: batch 106/138 done, 55969 reduced, 3427750 glass triangles, 3670s elapsed, ~1108s left
+ingest: batch 107/138 done, 56481 reduced, 3427750 glass triangles, 3747s elapsed, ~1086s left
+ingest: batch 108/138 done, 57505 reduced, 3446750 glass triangles, 3813s elapsed, ~1059s left
+ingest: batch 109/138 done, 57505 reduced, 3446750 glass triangles, 3813s elapsed, ~1015s left
+ingest: batch 111/138 done, 58529 reduced, 3448358 glass triangles, 3937s elapsed, ~958s left
+ingest: batch 110/138 done, 58529 reduced, 3448358 glass triangles, 3938s elapsed, ~1002s left
+ingest: batch 112/138 done, 59041 reduced, 3448358 glass triangles, 3953s elapsed, ~918s left
+ingest: batch 113/138 done, 59553 reduced, 3448855 glass triangles, 3988s elapsed, ~882s left
+ingest: batch 114/138 done, 60577 reduced, 3470535 glass triangles, 4075s elapsed, ~858s left
+ingest: batch 115/138 done, 60577 reduced, 3470535 glass triangles, 4075s elapsed, ~815s left
+ingest: batch 116/138 done, 62624 reduced, 3471396 glass triangles, 4278s elapsed, ~811s left
+ingest: batch 117/138 done, 62624 reduced, 3471396 glass triangles, 4286s elapsed, ~769s left
+ingest: batch 118/138 done, 62624 reduced, 3471396 glass triangles, 4286s elapsed, ~726s left
+ingest: batch 119/138 done, 62624 reduced, 3471396 glass triangles, 4286s elapsed, ~684s left
+ingest: batch 120/138 done, 63648 reduced, 3471396 glass triangles, 4330s elapsed, ~650s left
+ingest: batch 121/138 done, 63648 reduced, 3471396 glass triangles, 4330s elapsed, ~608s left
+ingest: batch 122/138 done, 66717 reduced, 3487657 glass triangles, 4618s elapsed, ~606s left
+ingest: batch 123/138 done, 66717 reduced, 3487657 glass triangles, 4618s elapsed, ~563s left
+ingest: batch 124/138 done, 66717 reduced, 3487657 glass triangles, 4626s elapsed, ~522s left
+ingest: batch 125/138 done, 66717 reduced, 3487657 glass triangles, 4627s elapsed, ~481s left
+ingest: batch 126/138 done, 66717 reduced, 3487657 glass triangles, 4632s elapsed, ~441s left
+ingest: batch 127/138 done, 66717 reduced, 3487657 glass triangles, 4632s elapsed, ~401s left
+ingest: batch 128/138 done, 67229 reduced, 3487657 glass triangles, 4709s elapsed, ~368s left
+ingest: batch 129/138 done, 69786 reduced, 3487657 glass triangles, 4843s elapsed, ~338s left
+ingest: batch 130/138 done, 69786 reduced, 3487657 glass triangles, 4843s elapsed, ~298s left
+ingest: batch 131/138 done, 69786 reduced, 3487657 glass triangles, 4843s elapsed, ~259s left
+ingest: batch 132/138 done, 69786 reduced, 3487657 glass triangles, 4843s elapsed, ~220s left
+ingest: batch 133/138 done, 69786 reduced, 3487657 glass triangles, 4844s elapsed, ~182s left
+ingest: batch 134/138 done, 70297 reduced, 3487657 glass triangles, 4879s elapsed, ~146s left
+ingest: batch 135/138 done, 70809 reduced, 3487657 glass triangles, 4949s elapsed, ~110s left
+ingest: batch 136/138 done, 72215 reduced, 3517888 glass triangles, 5031s elapsed, ~74s left
+ingest: batch 137/138 done, 72215 reduced, 3517888 glass triangles, 5031s elapsed, ~37s left
+ingest: batch 138/138 done, 72215 reduced, 3517888 glass triangles, 5031s elapsed, ~0s left
+ingest: phases (thread s): sixng 18431, reduce 8177, stubs 3146; wall 5031s with 6 workers
+MAP-3D INGEST: 108 extraction failures
+sixng batch 4 exited Some(1): 

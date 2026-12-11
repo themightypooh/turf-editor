@@ -1,0 +1,24 @@
+﻿== grid
+SIZE level 0 .gbc7    files    266 bytes     71,473,630
+SIZE level 0 .height  files    266 bytes      4,527,370
+SIZE level 0 .t3      files    266 bytes     26,520,275
+SIZE level 1 .gbc7    files      4 bytes      1,821,909
+SIZE level 1 .height  files      4 bytes        133,230
+SIZE level 1 .t3      files      4 bytes     12,957,295
+SIZE level 2 .gbc7    files     16 bytes     12,481,488
+SIZE level 2 .height  files     16 bytes        512,158
+SIZE level 2 .scenery files     16 bytes        124,996
+SIZE level 2 .t3      files     16 bytes    157,831,417
+SIZE total bytes 288,577,894
+== dec050
+SIZE level 0 .gbc7    files    266 bytes     71,473,630
+SIZE level 0 .height  files    266 bytes      4,527,370
+SIZE level 0 .t3      files    266 bytes     26,520,275
+SIZE level 1 .gbc7    files      4 bytes      1,821,909
+SIZE level 1 .height  files      4 bytes        133,230
+SIZE level 1 .t3      files      4 bytes     12,957,295
+SIZE level 2 .gbc7    files     16 bytes     12,481,488
+SIZE level 2 .height  files     16 bytes        512,158
+SIZE level 2 .scenery files     16 bytes        124,996
+SIZE level 2 .t3      files     16 bytes    240,068,071
+SIZE total bytes 370,620,422
