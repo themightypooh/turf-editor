@@ -565,7 +565,45 @@ static func model_names() -> Dictionary:
 	return _names_cache
 
 
+## A building is several models that share a stem: the shell and its _dtl/_decal/... overlays.
+## They have different footprints, so one can reach the square while the other does not.
+static func _part_stem(model: String) -> String:
+	var re := RegEx.create_from_string("(_(dtl|detail|details|dec|decal|decals|dcl|ovl|ovly|overlay|glass|em|emis|emissive|shadow|proxy|lod|rail|rails|frame|frames|ns))+$")
+	return re.sub(model.to_lower(), "")
+
+
 static func _load_block(name: String, out: Array, names: Dictionary, center := Vector2.ZERO, radius := -1.0) -> void:
+	var dropped: Array = []
+	var kept: Array = []
+	_load_block_pass(name, kept, names, center, radius, dropped)
+	## Bring in the other parts of any building that reached the square, so no overlay floats alone:
+	## for each kept part, the nearest copy of each sibling model (another model with the same stem).
+	var by_stem := {}
+	var have := {}
+	for rec in kept:
+		if str(rec.kind) == "entity":
+			have[str(rec.model)] = true
+			var st := _part_stem(str(rec.model))
+			if not by_stem.has(st):
+				by_stem[st] = []
+			by_stem[st].append(rec.position)
+	var best := {}
+	for rec in dropped:
+		var m := str(rec.model)
+		var st := _part_stem(m)
+		if have.has(m) or not by_stem.has(st):
+			continue
+		var p: Array = rec.position
+		for q in by_stem[st]:
+			var d := Vector2(float(p[0]) - float(q[0]), float(p[1]) - float(q[1])).length()
+			if d < 60.0 and (not best.has(m) or d < best[m][0]):
+				best[m] = [d, rec]
+	for m in best:
+		kept.append(best[m][1])
+	out.append_array(kept)
+
+
+static func _load_block_pass(name: String, out: Array, names: Dictionary, center: Vector2, radius: float, dropped: Array) -> void:
 	var f := FileAccess.open(block_file(name), FileAccess.READ)
 	if f == null:
 		return
@@ -587,6 +625,10 @@ static func _load_block(name: String, out: Array, names: Dictionary, center := V
 				var sc: Array = rec.scale
 				reach += footprint(arch) * maxf(absf(float(sc[0])), absf(float(sc[1])))
 			if absf(float(p[0]) - center.x) > reach or absf(float(p[1]) - center.y) > reach:
+				if str(rec.kind) == "entity":
+					rec["archetype"] = arch
+					rec["model"] = str(names.get(arch, "unk_%08x" % arch))
+					dropped.append(rec)
 				continue
 		rec["archetype"] = arch
 		rec["model"] = str(names.get(arch, "unk_%08x" % arch))
@@ -794,7 +836,7 @@ static func existing_area(center: Array, radius: float, slack := 3.0) -> String:
 		if typeof(src) != TYPE_DICTIONARY or str(src.get("kind", "")) != "area":
 			continue
 		var c: Array = src.get("center", [])
-		if c.size() < 2 or int(src.get("version", 1)) < 3 or not is_equal_approx(float(src.get("radius", -1.0)), radius):
+		if c.size() < 2 or int(src.get("version", 1)) < 4 or not is_equal_approx(float(src.get("radius", -1.0)), radius):
 			continue
 		if Vector2(float(c[0]), float(c[1])).distance_to(Vector2(float(center[0]), float(center[1]))) <= slack:
 			return dir
@@ -980,7 +1022,7 @@ static func _write_room(picked: Array, center: Array, radius: float, dest: Strin
 	}
 	var source := {
 		"kind": "area",
-		"version": 3,  # 3: square area (2 was a circle)
+		"version": 4,  # 4: building parts load together; 3: square area (2 was a circle)
 		"title": title,
 		"center": center,
 		"radius": radius,
