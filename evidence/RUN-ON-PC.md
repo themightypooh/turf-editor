@@ -232,3 +232,13 @@ root's placement count in the manifest, and divide by the bake's thread
 count. If the estimate is over 3 hours, I report it with the knobs (ground
 px/m, coarse budgets) and nothing else runs. Either way the full bake waits
 for Po's go.
+
+## 5. Retopo round (2026-12-11): replaces 3c to 4d
+
+Po stopped the earlier run and switched to testing decimation first. The
+whole round, written to be pasted to peepop as is, is in
+`evidence/2026-12-11-retopo/PEEPOP-PROMPT.md`: the decimation sweep on five
+downtown tiles, the rest of the 3b re-pull, three bakes of the downtown
+block (grid snap, decimation 0.5 and 1) with timing, shots and two gates.
+Sections 3c to 4d are not run; their checks are folded into that round or
+into the full-bake round that follows Po's go.
