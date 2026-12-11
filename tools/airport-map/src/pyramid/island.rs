@@ -378,7 +378,13 @@ pub fn bake(regions: &[[f64; 4]]) -> Result<()> {
     let done = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
     let rows: Vec<serde_json::Value> = order.par_iter().flat_map_iter(|&root| {
-        let result = bake_root(&inputs, root, detail.contains(&root)).map_err(|e| e.to_string());
+        let t = Instant::now();
+        let is_detail = detail.contains(&root);
+        let result = bake_root(&inputs, root, is_detail).map_err(|e| e.to_string());
+        // One line per root, for extrapolating a region bake to the full
+        // island: thread time against the root's owned placements.
+        println!("island root {},{} {} guids {} in {:.1}s", root.0, root.1,
+            if is_detail { "detail" } else { "coarse" }, guid_count(&inputs, 0, root.0, root.1), t.elapsed().as_secs_f64());
         let n = done.fetch_add(1, Ordering::Relaxed) + 1;
         if n % 8 == 0 || n == order.len() {
             println!("island: {n}/{} roots, {:.0}s", order.len(), start.elapsed().as_secs_f64());

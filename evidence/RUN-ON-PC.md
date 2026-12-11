@@ -179,3 +179,56 @@ Pass for this round: both gates at hole_frames 0 and pops 0, gate-bc7 VRAM
 no higher than gate-webp, shots settled. From the manifest I pick the nodes
 with the most pool water and blocks, and send a short round 2 of shots aimed
 at them. How it looks is Po's call.
+
+## 4. Task 4: outskirts proof and bake timing
+
+Run after section 3 (it reuses 3b's re-pulled cache and 3d's exe). One
+baker commit since section 3: every root now logs its own bake time and
+placement count, which is what the full-island estimate is made from.
+Mount Kalaga and Key Lento are the two outskirts spots from the 2026-12-10
+check shots; Seashell rides along for comparison with section 3. If Po's
+outskirts screenshot was somewhere else, add that box to `-Region` as
+`west,south,east,north` in game metres.
+
+### 4a. Pull and rebuild the baker (the exe from 3d is still current)
+
+```powershell
+git -C $Repo pull
+cd "$Repo\tools\airport-map"; cargo test --release; cargo build --release; cd $Repo
+```
+
+### 4b. Before-shots: 3d's exe on section 3's patch (no detail at Kalaga or Key Lento)
+
+```powershell
+& "$Repo\evidence\2026-12-10-shape-fix\run_shape.ps1" -Exe "$Scratch\task3\patch\build\TURF.exe" -Out "$Scratch\task4\shots-before" -Probe "$Repo\evidence\2026-12-11-outskirts\outskirts_probe.gd"
+```
+
+### 4c. Patch bake with phase timing: Kalaga, Key Lento and Seashell
+
+```powershell
+$env:TURF_BAKE_PROFILE = '1'
+& "$Repo\evidence\gate\bake_patch.ps1" -Out "$Scratch\task4\patch" -Region '-3700,6450,-3000,7100','-2450,-6050,-1750,-5350','1700,300,2100,620' -TimeoutMin 150
+Remove-Item Env:TURF_BAKE_PROFILE
+```
+
+### 4d. After-shots: same exe on the task 4 patch
+
+```powershell
+Copy-Item "$Scratch\exe\build" "$Scratch\task4\patch\" -Recurse -Force
+Copy-Item "$Repo\map3d\island\foliage.bin" "$Scratch\task4\patch\map3d\island\" -Force
+& "$Repo\evidence\2026-12-10-shape-fix\run_shape.ps1" -Exe "$Scratch\task4\patch\build\TURF.exe" -Out "$Scratch\task4\shots-after" -Probe "$Repo\evidence\2026-12-11-outskirts\outskirts_probe.gd"
+```
+
+**Push back** to `evidence/2026-12-11-outskirts/`:
+- `cargo test` pass count
+- from 4c: `bake.log` and `bake.log.err` whole (the `island root ...` lines
+  and the `PROFILE:` lines are the timing data), and `map3d\island\manifest.json`
+  and `reconciliation.json` (json only, no mesh or ground data)
+- `shots-before\` and `shots-after\` (PNGs + logs)
+- the PC's CPU model and core count, and free disk space on the scratch drive
+
+From the per-root times I fit time against placements, apply it to every
+root's placement count in the manifest, and divide by the bake's thread
+count. If the estimate is over 3 hours, I report it with the knobs (ground
+px/m, coarse budgets) and nothing else runs. Either way the full bake waits
+for Po's go.
