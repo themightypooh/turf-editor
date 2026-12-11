@@ -67,6 +67,20 @@ var _ml_percent: Label
 var _ml_poll := 0.0
 var _ml_tick := 0.0
 var _game_dlg: FileDialog
+## The 3D map build (MapBuild) and the in-window question card over Home.
+var _mb_btn: Button
+var _mb_status: Label
+var _mb_progress: ProgressBar
+var _mb_stop: Button
+var _card: Control
+var _card_title: Label
+var _card_text: Label
+var _card_yes: Button
+var _card_no: Button
+var _card_yes_cb: Callable
+var _card_no_cb: Callable
+var _mb_poll := 0.0
+var _mb_was_busy := false
 
 
 func _init() -> void:
@@ -215,7 +229,10 @@ func _ready() -> void:
 	_build_sheet()
 	_build_name_popup()
 	_build_ask_dialog()
+	_build_card()
 	refresh_rooms()
+	_mb_refresh()
+	_first_run()
 
 
 ## One of the two big 360 x 280 tiles: pink icon, 36 px label, one 20 px line.
@@ -269,6 +286,10 @@ func _build_status_line() -> void:
 	_ml_change.tooltip_text = "Pick a different game folder (the one with levels.rpf in it)"
 	_ml_change.pressed.connect(_pick_game_folder)
 	row.add_child(_ml_change)
+	_mb_btn = _link("Build map")
+	_mb_btn.tooltip_text = "Build the 3D island from your game, so you can edit areas on the map"
+	_mb_btn.pressed.connect(ask_build_map)
+	row.add_child(_mb_btn)
 	_ml_stop = _link("Stop")
 	_ml_stop.tooltip_text = "Stop loading (you can pick it up again later)"
 	_ml_stop.pressed.connect(_stop_loading)
@@ -287,6 +308,23 @@ func _build_status_line() -> void:
 	_ml_percent.custom_minimum_size.x = 56
 	prow.add_child(_ml_percent)
 	bar.add_child(prow)
+	var mrow := UITheme.row(12)
+	mrow.alignment = BoxContainer.ALIGNMENT_CENTER
+	_mb_status = _lbl("", 18, 400, TEXT2)
+	_mb_status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	mrow.add_child(_mb_status)
+	_mb_progress = ProgressBar.new()
+	_mb_progress.custom_minimum_size = Vector2(320, 12)
+	_mb_progress.show_percentage = false
+	_mb_progress.add_theme_stylebox_override("background", _sb(PANEL, LINE, 1, 6, Vector4.ZERO))
+	_mb_progress.add_theme_stylebox_override("fill", _sb(ACCENT, Color.TRANSPARENT, 0, 6, Vector4.ZERO))
+	_mb_progress.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	mrow.add_child(_mb_progress)
+	_mb_stop = _link("Stop")
+	_mb_stop.tooltip_text = "Stop building the map (Build map picks up where it left off)"
+	_mb_stop.pressed.connect(func(): MapBuild.current().stop())
+	mrow.add_child(_mb_stop)
+	bar.add_child(mrow)
 
 
 # ---------------------------------------------------------------- rooms list
@@ -738,6 +776,17 @@ func _process(dt: float) -> void:
 			_ml_refresh()
 			if ld and not ld.error.is_empty():
 				_err_lbl.text = ld.error
+	var mb := MapBuild.current()
+	if mb.busy() or _mb_was_busy:
+		_mb_poll += dt
+		if _mb_poll >= 0.5:
+			_mb_poll = 0.0
+			if _mb_was_busy and not mb.busy() and mb.error == "":
+				_err_lbl.text = ""
+				_show_card("The map is built", "Open map shows the whole island in 3D. Click anywhere on it and pick Edit area.",
+					"Open map", "", open_map.emit)
+			_mb_was_busy = mb.busy()
+			_mb_refresh()
 	if _ml.busy():
 		_ml_poll += dt
 		_ml_tick += dt
@@ -750,6 +799,24 @@ func _process(dt: float) -> void:
 			_ml_refresh()
 			if not _ml.error.is_empty():
 				_err_lbl.text = _ml.error
+
+
+func _mb_refresh() -> void:
+	if _mb_status == null:
+		return
+	var mb := MapBuild.current()
+	var running := mb.busy()
+	_mb_status.get_parent().visible = running or mb.error != ""
+	_mb_progress.visible = running
+	_mb_stop.visible = running
+	_mb_btn.visible = not running and ModelLoad.saved_game() != "" and not MapBuild.built()
+	if running:
+		var secs := mb.elapsed_seconds()
+		_mb_status.text = "Building the map: %s · %d%% · %d:%02d:%02d" % [mb.status(), int(mb.percent()),
+			secs / 3600, secs / 60 % 60, secs % 60]
+		_mb_progress.value = mb.percent()
+	elif mb.error != "":
+		_mb_status.text = mb.error
 
 
 func _ml_refresh() -> void:
@@ -834,12 +901,25 @@ func _pick_game_folder() -> void:
 func _ml_game_picked(d: String) -> void:
 	if not FileAccess.file_exists(d.path_join(ModelLoad.ARCHIVE)):
 		_err_lbl.text = "That folder doesn't look like the game: no %s in it." % ModelLoad.ARCHIVE
+		if _card.visible:
+			_card_text.text = _err_lbl.text + " Pick the folder that has it."
 		return
 	var cf := ModelLoad.load_cfg()
 	cf.set_value("library", "game", d)
 	ModelLoad.save_cfg(cf)
 	_ml_refresh()
-	_open_chooser(d)
+	_mb_refresh()
+	if MapBuild.built() or MapBuild.current().busy():
+		_hide_card()
+		_open_chooser(d)
+		return
+	_show_card("Build the map too?",
+		"Build the 3D island map so you can pick any spot on it and edit that area? It's built from your own game "
+		+ "files and takes a while (up to about an hour). You can keep using TURF meanwhile.\n\nNo: TURF just loads "
+		+ "the game props now. You can build the map later with Build map on this screen.",
+		"Yes, build it", "No, just the props",
+		func(): _start_map_build(); _open_chooser(d),
+		func(): _open_chooser(d))
 
 
 ## "What should TURF load?", then the bulk load of what was picked.
@@ -863,3 +943,100 @@ static func _fmt_num(n: int) -> String:
 		out = "," + s.right(3) + out
 		s = s.left(s.length() - 3)
 	return s + out
+
+
+# ------------------------------------------------------------ first run and map build
+## Nothing works until TURF knows where the game is: the first thing a new player sees.
+func _first_run() -> void:
+	if ModelLoad.saved_game() == "":
+		_show_card("Point TURF at your game", "TURF builds everything from your own copy of the game. Pick your game "
+			+ "folder (the one with levels.rpf in it) to start. Nothing works until you do.",
+			"Choose game folder", "", _pick_game_folder, Callable(), true)
+
+
+## The Map tile or Build map, while there's no 3D island yet.
+func ask_build_map() -> void:
+	var mb := MapBuild.current()
+	if mb.busy():
+		_show_card("The map is still building", "%d%% done: %s. Open map works once it's finished." % [int(mb.percent()),
+			mb.status()], "OK", "", Callable())
+		return
+	if ModelLoad.saved_game() == "":
+		_first_run()
+		return
+	_show_card("Build the map?", "The 3D island is built from your own game files. It takes a while (up to about an "
+		+ "hour); you can keep using TURF meanwhile.", "Build map", "Not now", _start_map_build, Callable())
+
+
+func _start_map_build() -> void:
+	var err := MapBuild.current().start()
+	if err != "":
+		_err_lbl.text = err
+	_mb_was_busy = true
+	_mb_refresh()
+
+
+func _build_card() -> void:
+	_card = Control.new()
+	_card.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_card.mouse_filter = Control.MOUSE_FILTER_STOP
+	_card.visible = false
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.6)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_card.add_child(dim)
+	var cc := CenterContainer.new()
+	cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_card.add_child(cc)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _sb(PANEL, LINE, 1, 12, Vector4(32, 28, 32, 28)))
+	cc.add_child(panel)
+	var v := UITheme.col(20)
+	panel.add_child(v)
+	_card_title = _lbl("", 28, 700)
+	v.add_child(_card_title)
+	_card_text = _lbl("", 20, 400, TEXT2)
+	_card_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_card_text.custom_minimum_size.x = 620
+	v.add_child(_card_text)
+	var row := UITheme.row(16)
+	row.alignment = BoxContainer.ALIGNMENT_END
+	_card_no = _btn("", "", 52, 20)
+	_card_no.custom_minimum_size.x = 200
+	_card_no.pressed.connect(func(): _card_pick(_card_no_cb))
+	row.add_child(_card_no)
+	_card_yes = _btn("", "primary", 52, 20)
+	_card_yes.custom_minimum_size.x = 220
+	_card_yes.pressed.connect(func(): _card_pick(_card_yes_cb))
+	row.add_child(_card_yes)
+	v.add_child(row)
+	add_child(_card)
+
+
+## keep: the card stays up after the button (the game folder picker, until a folder is set).
+var _card_keep := false
+
+
+func _show_card(title: String, text: String, yes: String, no: String, yes_cb: Callable, no_cb := Callable(),
+		keep := false) -> void:
+	_card_title.text = title
+	_card_text.text = text
+	_card_yes.text = yes
+	_card_no.text = no
+	_card_no.visible = no != ""
+	_card_yes_cb = yes_cb
+	_card_no_cb = no_cb
+	_card_keep = keep
+	_card.visible = true
+	_card.move_to_front()
+
+
+func _hide_card() -> void:
+	_card.visible = false
+
+
+func _card_pick(cb: Callable) -> void:
+	if not _card_keep:
+		_hide_card()
+	if cb.is_valid():
+		cb.call()

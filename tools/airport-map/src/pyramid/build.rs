@@ -173,7 +173,8 @@ pub(super) fn ingest(
     // wall-clock bottleneck, so run several batches at once.
     let workers = std::env::var("TURF_INGEST_WORKERS").ok()
         .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(6)
+        // Default: every core but two, so the player's PC stays usable while the map builds.
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(6, |n| n.get().saturating_sub(2)))
         .clamp(1, 16)
         .min(total.max(1));
     println!("ingest: {total} batches, {workers} parallel workers");

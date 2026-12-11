@@ -18,10 +18,19 @@ static func data_root() -> String:
 	if _root == "":
 		_root = ROOT
 		if not FileAccess.file_exists(ROOT.path_join("island/manifest.json")) and not FileAccess.file_exists(ROOT.path_join("manifest.json")):
-			var beside := OS.get_executable_path().get_base_dir().path_join("../map3d").simplify_path()
-			if FileAccess.file_exists(beside.path_join("island/manifest.json")) or FileAccess.file_exists(beside.path_join("manifest.json")):
-				_root = beside
+			## A player's own build (TURF's map build) lands in map3d\ beside TURF.exe; a dev export in
+			## build\ reads the repo's map3d\ one level up.
+			for beside in [ModelLoad.base_dir().path_join("map3d"),
+					OS.get_executable_path().get_base_dir().path_join("../map3d").simplify_path()]:
+				if FileAccess.file_exists(beside.path_join("island/manifest.json")) or FileAccess.file_exists(beside.path_join("manifest.json")):
+					_root = beside
+					break
 	return _root
+
+
+## After a map build finishes: look for the data again.
+static func forget_root() -> void:
+	_root = ""
 
 const TileStream := preload("res://app/map3d_quadtree.gd")
 const BuildingShader := preload("res://app/map3d_blocks.gdshader")

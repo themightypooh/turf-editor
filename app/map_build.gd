@@ -11,7 +11,8 @@ extends RefCounted
 
 const BUILDER := "TURF-MapBuilder.exe"
 const INPUTS := "source/map-inputs/leonida-map"
-## Map pictures that ship inside TURF.exe, written out for the builder.
+## Map pictures that ship inside TURF.exe as raw copies in res://map/ship/<name>.bin (Godot
+## skips source/ and re-encodes .png on export), written out for the builder.
 const SHIPPED := ["source/map-inputs/leonida-map/tiles/world-combined/terrain-height.json",
 	"source/map-inputs/leonida-map/tiles/world-combined/terrain-height.png",
 	"assets/map/leonida_relief.png"]
@@ -108,7 +109,11 @@ func start() -> String:
 func stop() -> void:
 	_stop = true
 	if _pid > 0 and OS.is_process_running(_pid):
-		OS.kill(_pid)
+		## The builder starts its own sixng workers: end the whole tree, not just the builder.
+		if OS.get_name() == "Windows":
+			OS.execute("taskkill", ["/T", "/F", "/PID", str(_pid)])
+		else:
+			OS.kill(_pid)
 
 
 func _at(i: int, done: float, text := "") -> void:
@@ -146,7 +151,7 @@ func _build() -> String:
 		var dst := base.path_join(rel)
 		if not FileAccess.file_exists(dst):
 			DirAccess.make_dir_recursive_absolute(dst.get_base_dir())
-			var bytes := FileAccess.get_file_as_bytes("res://" + rel)
+			var bytes := FileAccess.get_file_as_bytes("res://map/ship/%s.bin" % rel.get_file())
 			if bytes.is_empty():
 				return "TURF is missing its map picture %s. Download TURF again." % rel.get_file()
 			var f := FileAccess.open(dst, FileAccess.WRITE)
