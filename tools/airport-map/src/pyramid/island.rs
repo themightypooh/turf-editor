@@ -235,14 +235,28 @@ fn write_node(inputs: &Inputs, meshes: &mut payload::Meshes, level: usize, (x, y
     // Detail rungs keep glass exact, so welding harder never shrinks it:
     // only opaque + road decide the rung there, or glass coarsens the walls.
     let shaped = |b: &payload::Payload| if level == 2 { b.triangles - b.submeshes[1] } else { b.triangles };
-    let mut spec = ladder[0];
-    let mut baked = prof::time(4, || payload::bake(owned.iter().copied(), inputs.cache_dir, meshes, spec, b, BOUNDS, &lanes, transport_deck))?;
-    for &rung in &ladder[1..] {
-        if shaped(&baked) <= budget {
-            break;
+    let mut walk = || -> Result<(LodSpec, payload::Payload)> {
+        let mut spec = ladder[0];
+        let mut baked = prof::time(4, || payload::bake(owned.iter().copied(), inputs.cache_dir, meshes, spec, b, BOUNDS, &lanes, transport_deck))?;
+        for &rung in &ladder[1..] {
+            if shaped(&baked) <= budget {
+                break;
+            }
+            spec = rung;
+            baked = prof::time(5, || payload::bake(owned.iter().copied(), inputs.cache_dir, meshes, spec, b, BOUNDS, &lanes, transport_deck))?;
         }
-        spec = rung;
-        baked = prof::time(5, || payload::bake(owned.iter().copied(), inputs.cache_dir, meshes, spec, b, BOUNDS, &lanes, transport_deck))?;
+        Ok((spec, baked))
+    };
+    let (mut spec, mut baked) = walk()?;
+    // Decimation keeps more faces than the weld grid; a node it cannot fit
+    // falls back to the grid (this thread only: payload::bake is serial).
+    let ratio = payload::decimate_ratio();
+    if ratio > 0.0 && shaped(&baked) > budget {
+        payload::set_decimate(0.0);
+        let grid = walk();
+        payload::set_decimate(ratio);
+        (spec, baked) = grid?;
+        println!("DECIMATE FALLBACK {id}: grid snap, {} tris", baked.triangles);
     }
     let out = inputs.out;
     prof::time(7, || write_packed(&out.join(format!("{id}.t3")), &baked.raw))?;

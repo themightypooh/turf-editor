@@ -30,6 +30,11 @@ const LOADING_UPLOAD_USEC := 40000
 ## first, and keeps it: zooming then never waits on the disk. 39M triangles
 ## measured 4.7 GB of video memory; the rest streams as before.
 const PRELOAD_TRIANGLES := 40_000_000
+## And at most this much pinned ground texture (BC7 mip chains). The full
+## island's level-2 tiles carry 2080 px ground (~5.8 MB each), so pinning by
+## triangles alone pinned thousands of near-empty sea tiles and ran an 8 GB
+## card out of memory.
+const PRELOAD_GROUND_BYTES := 2_000_000_000
 ## Non-root nodes kept resident (drawn or cached) before LRU eviction.
 const RESIDENT_TRIANGLES := 16_000_000
 const RESIDENT_NODES := 360
@@ -104,6 +109,7 @@ var _fade_ms := 0
 var _pinned_total := 0
 var _pinned_loaded := 0
 var _pinned_triangles := 0
+var _pinned_ground := 0
 var _scenery := Scenery.new()
 var _full_canopy := false
 var _foliage_key := ""
@@ -153,12 +159,16 @@ func setup(data_dir: String, manifest: Dictionary, origin: Vector2, materials: A
 		if not n.children.is_empty() and n.children.size() != 4:
 			push_error("Island node %s has %d children; the bake writes all four or none." % [n.id, n.children.size()])
 			return false
+	var sides: Array = manifest.get("ground_sides", [])
 	var order := _all.duplicate()
 	order.sort_custom(func(a: QNode, b: QNode) -> bool:
 		return a.level < b.level if a.level != b.level else a.triangles < b.triangles)
 	for n in order:
-		if _pinned_triangles + n.triangles > PRELOAD_TRIANGLES and n.level > 0:
+		var side := int(sides[mini(n.level, sides.size() - 1)]) if not sides.is_empty() else 0
+		var ground := side * side * 4 / 3 if _bc7 else side * side * 16 / 3
+		if n.level > 0 and (_pinned_triangles + n.triangles > PRELOAD_TRIANGLES or _pinned_ground + ground > PRELOAD_GROUND_BYTES):
 			break
+		_pinned_ground += ground
 		n.pinned = true
 		_pinned_total += 1
 		_pinned_triangles += n.triangles
