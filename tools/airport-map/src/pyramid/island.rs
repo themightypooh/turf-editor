@@ -278,19 +278,49 @@ fn sweep(inputs: &Inputs, tiles: &str, out: &Path) -> Result<()> {
     let ratios: Vec<f64> = std::env::var("TURF_SWEEP_RATIOS").unwrap_or_else(|_| "0,0.25,0.5,1".into())
         .split(',').map(|r| r.trim().parse::<f64>().map_err(|_| invalid(format!("bad ratio {r}"))))
         .collect::<std::result::Result<_, _>>()?;
-    let ids: Vec<(u32, u32)> = tiles.split(',').map(|t| {
-        let parts: Vec<&str> = t.trim().split('_').collect();
-        match parts.as_slice() {
-            ["2", x, y] => Ok((x.parse().map_err(|_| invalid(format!("bad tile {t}")))?, y.parse().map_err(|_| invalid(format!("bad tile {t}")))?)),
-            _ => Err(invalid(format!("sweep tiles are level-2 ids like 2_39_43, not {t}"))),
+    // A level-2 id is swept as is. A root id (`0_x_y`) stands for its
+    // busiest level-2 tiles by owned placements (`TURF_SWEEP_PER_ROOT`,
+    // default 3), so a wide sample can be named one root per kind of area.
+    let per_root: usize = std::env::var("TURF_SWEEP_PER_ROOT").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
+    let mut ids: Vec<(u32, u32)> = Vec::new();
+    let mut from: HashMap<(u32, u32), String> = HashMap::new();
+    for t in tiles.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+        let parts: Vec<&str> = t.split('_').collect();
+        let num = |v: &str| v.parse::<u32>().map_err(|_| invalid(format!("bad tile {t}")));
+        let picked: Vec<(u32, u32)> = match parts.as_slice() {
+            ["2", x, y] => vec![(num(x)?, num(y)?)],
+            ["0", x, y] => {
+                let (rx, ry) = (num(x)?, num(y)?);
+                let mut kids: Vec<((u32, u32), usize)> = (ry * 4..ry * 4 + 4)
+                    .flat_map(|cy| (rx * 4..rx * 4 + 4).map(move |cx| (cx, cy)))
+                    .map(|c| (c, guid_count(inputs, 2, c.0, c.1))).filter(|&(_, n)| n > 0).collect();
+                kids.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+                kids.truncate(per_root);
+                for &((cx, cy), n) in &kids {
+                    println!("SWEEP PICK {t} -> {} ({n} placements)", node_id(2, cx, cy));
+                }
+                if kids.is_empty() {
+                    println!("SWEEP PICK {t} -> nothing (no placements)");
+                }
+                kids.into_iter().map(|(c, _)| c).collect()
+            }
+            _ => return Err(invalid(format!("sweep tiles are level-2 ids like 2_39_43 or roots like 0_9_10, not {t}")).into()),
+        };
+        for c in picked {
+            if !ids.contains(&c) {
+                ids.push(c);
+                from.insert(c, t.to_string());
+            }
         }
-    }).collect::<std::result::Result<_, _>>()?;
+    }
+    println!("SWEEP {} tiles, ratios {:?}", ids.len(), ratios);
     let rows: Vec<serde_json::Value> = ids.par_iter().map(|&(x, y)| -> std::result::Result<Vec<serde_json::Value>, String> {
         let b = node_bounds(2, x, y);
         let id = node_id(2, x, y);
         let reach = scenery3d::CROWN_REACH;
         let lanes = inputs.roads.lanes([b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach]);
         let owned = owned_at(inputs, 2, x, y);
+        let picked_from = from.get(&(x, y)).cloned().unwrap_or_default();
         let mut meshes = payload::Meshes::new();
         let bake = |meshes: &mut payload::Meshes, spec| payload::bake(owned.iter().copied(), inputs.cache_dir, meshes, spec, b, BOUNDS, &lanes, transport_deck).map_err(|e| e.to_string());
         let t = Instant::now();
@@ -325,7 +355,7 @@ fn sweep(inputs: &Inputs, tiles: &str, out: &Path) -> Result<()> {
                 println!("SWEEP {id} ratio {ratio:.2}   worst {member} {worst:.3} m");
             }
             rows.push(serde_json::json!({
-                "id": id, "ratio": ratio, "limit_m": ratio * spec.weld, "weld_m": spec.weld,
+                "id": id, "from": picked_from, "placements": owned.len(), "ratio": ratio, "limit_m": ratio * spec.weld, "weld_m": spec.weld,
                 "triangles": baked.triangles, "submeshes": baked.submeshes,
                 "over_budget": baked.triangles - baked.submeshes[1] > DETAIL_BUDGET,
                 "mesh_s": mesh_s, "first_read_s": read_s, "t3_bytes": packed,
