@@ -55,7 +55,7 @@ func _ready() -> void:
 	var col := UITheme.col(10)
 	root.add_child(col)
 	col.add_child(UITheme.label("Open area", "Title"))
-	col.add_child(UITheme.label("Click the map to put the circle down, drag it to move it. Right-drag pans, the wheel zooms."))
+	col.add_child(UITheme.label("Click the map to put the square down, drag it to move it. Right-drag pans, the wheel zooms."))
 
 	var top := UITheme.row(8)
 	col.add_child(top)
@@ -87,7 +87,7 @@ func _ready() -> void:
 	_readout = UITheme.label("")
 	bar.add_child(_readout)
 	bar.add_child(UITheme.spacer())
-	_open_btn = UITheme.button("Open", "Primary", "Load everything inside the circle into the editor")
+	_open_btn = UITheme.button("Open", "Primary", "Load everything inside the square into the editor")
 	_open_btn.pressed.connect(_open)
 	_open_btn.disabled = true
 	bar.add_child(_open_btn)
@@ -208,7 +208,7 @@ func _indexed_done(err: String) -> void:
 	var total := 0
 	for row in AreaIndex.block_table():
 		total += int(row.get("count", 0))
-	_status.text = "%d placements indexed. Put the circle down, then Open." % total
+	_status.text = "%d placements indexed. Put the square down, then Open." % total
 	_refresh_readout()
 
 
@@ -308,7 +308,7 @@ func _open() -> void:
 	if _open_btn.disabled:
 		return
 	_open_btn.disabled = true
-	_status.text = "Loading the placements inside the circle…"
+	_status.text = "Loading the placements inside the square…"
 	await get_tree().process_frame
 	var err := AreaLoad.open(get_tree(), _map.center, _radius, _focus_id, func(dir: String):
 		picked.emit(dir)

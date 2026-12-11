@@ -1,4 +1,4 @@
-## Opens a circle of the island in the editor: writes the area room, starts
+## Opens a square of the island in the editor: writes the area room, starts
 ## getting its models from the game, hands the room to `open_room`, and keeps
 ## one loading bar on top of the (hidden) editor until everything is in.
 ## Lives under the tree root, so it outlasts the map or picker that started it.
@@ -30,13 +30,13 @@ static func last_path() -> String:
 	return AreaIndex.cache_dir().path_join("last_pick.json")
 
 
-## Write the room for the circle and open it through `open_room(dir)`.
+## Write the room for the square and open it through `open_room(dir)`.
 ## Returns "" once the room is handed over, or why it could not be opened.
 ## On success this node puts itself on the tree root and frees itself when done.
 static func open(tree: SceneTree, center: Vector2, radius: float, focus_id: String, open_room: Callable) -> String:
 	var records := AreaIndex.load_near(center, radius)
 	if records.is_empty():
-		return "Nothing is placed inside that circle. Try a spot on land."
+		return "Nothing is placed inside that square. Try a spot on land."
 	## Ground height: the nearest placement's Z, so the editor frames the street, not sea level.
 	var near := INF
 	var z := 0.0
@@ -57,7 +57,7 @@ static func open(tree: SceneTree, center: Vector2, radius: float, focus_id: Stri
 	if dest == "":
 		dest = RoomDoc.rooms_dir().path_join("area-%s-%s-%dm" % [ew.to_lower(), ns.to_lower(), int(radius)])
 		if DirAccess.dir_exists_absolute(dest):
-			## Same name, but not a room this index made for this circle: keep it, use a new name.
+			## Same name, but not a room this index made for this square: keep it, use a new name.
 			var n := 2
 			while DirAccess.dir_exists_absolute("%s-%d" % [dest, n]):
 				n += 1
@@ -65,7 +65,7 @@ static func open(tree: SceneTree, center: Vector2, radius: float, focus_id: Stri
 		var err := AreaIndex.materialize(records, spot, radius, dest, focus_id, "Area %s %s (%d x %d m)" % [ew, ns, int(radius) * 2, int(radius) * 2], true)
 		if err != "":
 			return err
-	## Every model in the circle needs a mesh: buildings and ground pieces are not in the prop library.
+	## Every model in the square needs a mesh: buildings and ground pieces are not in the prop library.
 	## The editor opens now with every placement in place; the meshes stream in behind it, the ones that
 	## reach closest to the centre first (a building's or ground piece's footprint counts, not its pivot).
 	var near_of := {}
