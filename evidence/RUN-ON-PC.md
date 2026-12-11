@@ -90,13 +90,17 @@ Pass for task 2: trees and props in the after-shots at the park and Seashell,
 and the gate at hole_frames 0, pops 0, p95 near 17 ms, VRAM noted against 4,668 MB.
 If the export prints a `SCRIPT ERROR` or `Parse Error`, push `export.log` and stop there.
 
-## 3. Task 3, round 1: overpass streets, pools, plants and hydrants, coarse blocks
+## 3. Task 3, round 1: overpass streets, pools, plants and hydrants, coarse blocks, sharp ground
 
 Branch commits since section 2: two-layer road pixels (street under
 overpasses), pool and fountain water, potted plants, dead palms, driftwood,
-tall grass and hydrants, and small buildings kept as simple blocks on the
-coarse levels. This round bakes the same two patches as before so the shots
-line up with sections 1 and 2.
+tall grass and hydrants, small buildings kept as simple blocks on the coarse
+levels, a slower eased level swap, a closer island zoom-out, and sharp ground
+(level 2 at 8 px/m, every level BC7 in a zstd container, `.gbc7` in place of
+`.webp`). This round bakes the same two patches as before so the shots line
+up with sections 1 and 2.
+
+3a already passed on ded0ca2 (40 tests); rerun it for the newer commits.
 
 ### 3a. Pull, test, build
 
@@ -105,19 +109,28 @@ git -C $Repo switch claude/island-map-tasks; git -C $Repo pull
 cd "$Repo\tools\airport-map"; cargo test --release; cargo build --release; cd $Repo
 ```
 
-### 3b. Re-pull the pool and fountain resources
+### 3b. Full TMC4 re-pull (pools and fountains ride along)
 
-Only resources holding pool, fountain or pond water are re-extracted. `$Game`
-and `$Sixng` are the same game folder and sixng.exe the normal ingest uses.
+Decision on the stop at 3b (evidence/2026-12-10-task3/RUN-RESULTS.md): run
+the full re-pull. The final bake needs every cache file at TMC4 anyway (the
+glass fix), so this time is spent once, and every test bake from here on
+reads the same cache the final bake will. Files already rewritten before the
+stop are skipped, so it picks up where it stopped. Timeout raised to 150 min.
 
 ```powershell
-& "$Repo\evidence\gate\ingest_water.ps1" -Game '<game folder>' -Sixng '<sixng.exe>' -Out "$Scratch\task3" -TimeoutMin 60
+& "$Repo\evidence\gate\ingest_water.ps1" -Game '<game folder>' -Sixng '<sixng.exe>' -Out "$Scratch\task3" -TimeoutMin 150
 ```
+
+If it hits the timeout, run the same line again: it resumes. Push
+`ingest.log` (and `.err`) once it ends with `MAP-3D INGEST`.
 
 ### 3c. Patch bake: downtown and Seashell together
 
+Level 2 ground is now four times the pixels, so this bake runs longer than
+section 2's; the timeout is 120 min.
+
 ```powershell
-& "$Repo\evidence\gate\bake_patch.ps1" -Out "$Scratch\task3\patch" -Region '-700,-950,0,-100','1700,300,2100,620' -TimeoutMin 90
+& "$Repo\evidence\gate\bake_patch.ps1" -Out "$Scratch\task3\patch" -Region '-700,-950,0,-100','1700,300,2100,620' -TimeoutMin 120
 ```
 
 ### 3d. Export the branch exe, then shots on the patch data
@@ -130,23 +143,39 @@ Copy-Item "$Repo\map3d\island\foliage.bin" "$Scratch\task3\patch\map3d\island\" 
 & "$Repo\evidence\2026-12-10-shape-fix\run_shape.ps1" -Exe "$Scratch\task3\patch\build\TURF.exe" -Out "$Scratch\task3\shots-trees" -Probe "$Repo\evidence\2026-12-10-trees\trees_probe.gd"
 ```
 
-### 3e. Step-1 gate on the new exe (5 reps)
+### 3e. Gate and ground memory: same new exe, old WebP ground vs new BC7 ground
+
+The first run uses section 1's downtown patch (WebP ground) as the baseline,
+the second this round's patch (BC7). The gate path is downtown, so both load
+the same nodes there. The old exe's own data folder is not touched.
 
 ```powershell
-& "$Repo\evidence\gate\run_probe.ps1" -Probe "$Repo\evidence\gate\step1_probe.gd" -Out "$Scratch\task3\gate" -Extra @('5')
+New-Item -ItemType Directory -Force "$Scratch\task3\webp" | Out-Null
+Copy-Item "$Scratch\shape-fix\after\map3d" "$Scratch\task3\webp\" -Recurse -Force
+Copy-Item "$Scratch\exe\build" "$Scratch\task3\webp\" -Recurse -Force
+Copy-Item "$Repo\map3d\island\foliage.bin" "$Scratch\task3\webp\map3d\island\" -Force
+& "$Repo\evidence\gate\run_probe.ps1" -Exe "$Scratch\task3\webp\build\TURF.exe" -Probe "$Repo\evidence\gate\step1_probe.gd" -Out "$Scratch\task3\gate-webp" -Extra @('5')
+& "$Repo\evidence\gate\run_probe.ps1" -Exe "$Scratch\task3\patch\build\TURF.exe" -Probe "$Repo\evidence\gate\step1_probe.gd" -Out "$Scratch\task3\gate-bc7" -Extra @('5')
+"webp L2: " + ((Get-ChildItem "$Scratch\task3\webp\map3d\island\2_*.webp" | Measure-Object Length -Sum).Sum) + " bytes in " + (Get-ChildItem "$Scratch\task3\webp\map3d\island\2_*.webp").Count + " files"
+"bc7 L2:  " + ((Get-ChildItem "$Scratch\task3\patch\map3d\island\2_*.gbc7" | Measure-Object Length -Sum).Sum) + " bytes in " + (Get-ChildItem "$Scratch\task3\patch\map3d\island\2_*.gbc7").Count + " files"
 ```
 
 **Push back** to `evidence/2026-12-10-task3/`:
-- `ingest.log` and `ingest.log.err` from 3b (the `re-pulled for pool and fountain water` and `MAP-3D INGEST` lines matter)
+- `ingest.log` and `ingest.log.err` from 3b
 - from 3c: `bake.log`, `bake.log.err`, and `map3d\island\manifest.json` and
-  `reconciliation.json` (the json files only, no mesh data). The bake log's
-  `map3d scenery census` lines tell me which plant names still have no stand-in, and the
-  `map3d vehicle census` lines show what parked cars and planes can be placed from.
+  `reconciliation.json` (the json files only, no mesh or ground data). The
+  bake log's `map3d scenery census` lines tell me which plant names still
+  have no stand-in, and the `map3d vehicle census` lines show what parked
+  cars and planes can be placed from.
 - `shots-shape\` and `shots-trees\` (PNGs + logs)
-- the gate folder as in 2d (images under 5 MB)
-- `cargo test` pass count, and any `SCRIPT ERROR` or `Parse Error` from the export
-  (if there is one, push `export.log` and stop there: the hydrant and driftwood
-  script was written without a Godot to check it)
+- `gate-webp\` and `gate-bc7\` as in 2d (images under 5 MB), and the two
+  byte-count lines from 3e
+- `cargo test` pass count, and any `SCRIPT ERROR` or `Parse Error` from the
+  export (if there is one, push `export.log` and stop there: the hydrant,
+  driftwood and BC7 ground script was written without a Godot to check it)
+- any `Ground ... BC7 bytes` error lines from the shot or gate logs
 
-From the manifest I pick the nodes with the most pool water and blocks, and
-send a short round 2 of shots aimed at them.
+Pass for this round: both gates at hole_frames 0 and pops 0, gate-bc7 VRAM
+no higher than gate-webp, shots settled. From the manifest I pick the nodes
+with the most pool water and blocks, and send a short round 2 of shots aimed
+at them. How it looks is Po's call.
