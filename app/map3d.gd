@@ -45,6 +45,11 @@ const START_ZOOM := 2.0
 ## Farthest island zoom-out frames the land with this much room around it,
 ## so the whole island shows with some sea (Po, 2026-12-10).
 const ISLAND_FRAME := 1.25
+## Farthest the island map may zoom out (Po, 2026-12-11: "not let it zoom out
+## so much"). At this zoom the view still spans a couple of kilometres of the
+## island in perspective; the orthographic whole-island overview is no longer
+## reachable.
+const ISLAND_MIN_ZOOM := PERSPECTIVE_ZOOM
 
 var min_zoom := 0.25
 ## Size in metres of the island's land (roots holding any baked geometry);
@@ -117,7 +122,7 @@ func _ready() -> void:
 	blocks_material.roughness = 1.0
 	blocks_material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	if island:
-		min_zoom = 0.018
+		min_zoom = ISLAND_MIN_ZOOM
 		_land_size = _island_land_size(manifest)
 		_stream = TileStream.new()
 		add_child(_stream)
@@ -343,11 +348,12 @@ static func _island_land_size(manifest: Dictionary) -> Vector2:
 
 
 ## Zoom at which the land, plus ISLAND_FRAME room, fits the window at this
-## pitch (the zoomed-out view is orthographic: one pixel is 1 / zoom metres).
+## pitch (the zoomed-out view is orthographic: one pixel is 1 / zoom metres),
+## never below ISLAND_MIN_ZOOM.
 func _island_min_zoom() -> float:
 	var span := maxf(_land_size.x, _land_size.y) * ISLAND_FRAME
 	var size := Vector2(maxf(1.0, _viewport_size.x), maxf(1.0, _viewport_size.y))
-	return minf(size.x / span, size.y / (span * maxf(_pitch, 0.2)))
+	return maxf(ISLAND_MIN_ZOOM, minf(size.x / span, size.y / (span * maxf(_pitch, 0.2))))
 
 
 func show_view(heading: float, zoom: float, game_center := Vector2.INF) -> void:
