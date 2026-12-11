@@ -166,7 +166,7 @@ struct Inputs<'a> {
 
 /// Level-2 grounds of one 2x2 group (row-major), with their lanes' raster.
 /// Groups only folded into a coarse root stay at the parents' resolution.
-fn group_grounds(inputs: &Inputs, group: [(u32, u32); 4], detail: bool) -> [Ground; 4] {
+fn group_grounds(inputs: &Inputs, group: [(u32, u32); 4], detail: bool, read: &Terrain) -> [Ground; 4] {
     let scale = if detail { DETAIL_SCALE } else { ISLAND_GROUND_SCALE };
     let mut terrain: Vec<&Placement> = group.iter()
         .flat_map(|xy| inputs.terrain.get(xy).into_iter().flatten().copied()).collect();
@@ -175,7 +175,7 @@ fn group_grounds(inputs: &Inputs, group: [(u32, u32); 4], detail: bool) -> [Grou
     let (bins, materials) = if terrain.is_empty() {
         (vec![Vec::new(); 4], Vec::new())
     } else {
-        let (bins, materials, _) = prof::time(0, || render::prepare_block(&group, &terrain, inputs.cache_dir, inputs.looks, &mut HashMap::new()));
+        let (bins, materials, _) = prof::time(0, || render::prepare_block(&group, &terrain, inputs.cache_dir, inputs.looks, &mut read.clone()));
         (bins, materials)
     };
     let mut grounds = bins.into_iter().zip(group).map(|(mut tris, (x, y))| {
@@ -344,11 +344,28 @@ fn sweep(inputs: &Inputs, tiles: &str, out: &Path) -> Result<()> {
 }
 
 /// One root and, when `detail`, its whole subtree.
+/// Terrain models read for one root, shared by its four ground groups
+/// (neighbouring groups draw many of the same models across their seams).
+type Terrain = HashMap<String, Option<std::sync::Arc<crate::pyramid::cache::Resource>>>;
+
+fn read_terrain(inputs: &Inputs, rx: u32, ry: u32) -> Terrain {
+    let mut wanted: Vec<&str> = children_of(rx, ry).iter().flat_map(|&(x1, y1)| children_of(x1, y1))
+        .flat_map(|xy| inputs.terrain.get(&xy).into_iter().flatten().map(|p| p.resource.as_str())).collect();
+    wanted.sort_unstable();
+    wanted.dedup();
+    wanted.par_iter().map(|&resource| {
+        let offset = resource.rsplit_once('@').map_or(resource, |(_, o)| o);
+        let read = prof::time(12, || crate::pyramid::cache::read(&inputs.cache_dir.join(format!("{offset}.tmc"))).ok().map(std::sync::Arc::new));
+        (resource.to_string(), read)
+    }).collect()
+}
+
 fn bake_root(inputs: &Inputs, (rx, ry): (u32, u32), detail: bool) -> Result<Vec<serde_json::Value>> {
     let l1 = children_of(rx, ry);
+    let terrain = read_terrain(inputs, rx, ry);
     let parts: Vec<(Ground, Vec<serde_json::Value>)> = l1.as_slice().par_iter().map(|&(x1, y1)| -> std::result::Result<_, String> {
         let l2 = children_of(x1, y1);
-        let grounds = group_grounds(inputs, l2, detail);
+        let grounds = group_grounds(inputs, l2, detail, &terrain);
         let mut rows = Vec::new();
         // One thread bakes the group's four tiles and their parent, which
         // mostly own the same props.
