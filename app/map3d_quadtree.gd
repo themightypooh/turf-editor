@@ -185,6 +185,7 @@ func setup(data_dir: String, manifest: Dictionary, origin: Vector2, materials: A
 	Scenery.Foliage.prefer_dir(data_dir)
 	Scenery.Foliage.form(0, 0)
 	_scenery.prepare()
+	_scenery.capture_cards(self)
 	return not _roots.is_empty()
 
 
@@ -663,6 +664,7 @@ func _update_foliage(camera: Camera3D, view_h: float, full: bool) -> void:
 	var now := Time.get_ticks_msec()
 	var dt := clampf(float(now - _foliage_ms) / 1000.0, 0.0, 0.25)
 	_foliage_ms = now
+	_scenery.step(dt)
 	var nodes: Array[QNode] = []
 	for n in _drawn:
 		if n.scenery != null:

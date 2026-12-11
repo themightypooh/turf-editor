@@ -84,6 +84,11 @@ func prepare() -> void:
 	_foliage.mesh(0, Foliage.CLOSE)
 
 
+## Renders the far plants' card atlas under `parent` (a few frames).
+func capture_cards(parent: Node) -> void:
+	_foliage.capture(parent)
+
+
 ## The buffer is built on the streaming worker. MultiMesh expects three
 ## rows of a 3x4 transform, followed by the instance's RGBA multiplier for
 ## props, or the species tint (custom data) for vegetation.
@@ -202,6 +207,10 @@ static func _spread(buffer: PackedFloat32Array) -> PackedFloat32Array:
 
 
 static func _visible(lod: int, detail: bool, thinned: int, total: int, density := 1.0) -> int:
+	# Far plants are two-triangle cards, so a far tile shows every plant;
+	# only the canopy subset of the real models is ever thinned.
+	if lod == Foliage.FAR:
+		return -1 if density >= 1.0 else clampi(int(float(total) * density), 0, total)
 	if density < 1.0:
 		return clampi(int(float(thinned) * density), 0, total)
 	if lod == Foliage.CLOSE or (lod == Foliage.MID and detail) or thinned >= total:
@@ -223,7 +232,7 @@ func attach(data: Array, parent: Node3D, detail: bool, lod := Foliage.MID, densi
 		var node := MultiMeshInstance3D.new()
 		if slot >= PROPS:
 			instances.use_custom_data = true
-			instances.mesh = _foliage.mesh(slot - PROPS, lod)
+			instances.mesh = _foliage.mesh(slot - PROPS, Foliage.MID if lod == Foliage.FAR else lod)
 			node.set_meta(FOLIAGE_META, slot - PROPS)
 			node.set_meta("canopy_count", counts[slot])
 			node.set_meta("lod", lod)
@@ -235,28 +244,96 @@ func attach(data: Array, parent: Node3D, detail: bool, lod := Foliage.MID, densi
 			instances.mesh = _meshes[slot]
 		instances.instance_count = buffer.size() / 16
 		instances.buffer = buffer
-		if slot >= PROPS:
-			instances.visible_instance_count = _visible(lod, detail, counts[slot], instances.instance_count, density)
 		node.multimesh = instances
 		if slot != 5:
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		parent.add_child(node)
+		if slot >= PROPS:
+			# The same plants as cards, drawn instead of the real ones far away.
+			var cards := MultiMesh.new()
+			cards.transform_format = MultiMesh.TRANSFORM_3D
+			cards.use_custom_data = true
+			cards.mesh = _foliage.card(slot - PROPS)
+			cards.instance_count = instances.instance_count
+			cards.buffer = buffer
+			var card := MultiMeshInstance3D.new()
+			card.multimesh = cards
+			card.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			node.set_meta("card", card)
+			parent.add_child(card)
+			_show_level(node, lod, detail, density)
+			node.visible = lod != Foliage.FAR
+			card.visible = lod == Foliage.FAR
+
+
+## Instance counts for a plant node pair at a level and density: the real
+## plants at their level, the cards as many as the far level draws.
+func _show_level(node: MultiMeshInstance3D, lod: int, detail: bool, density: float) -> void:
+	var card: MultiMeshInstance3D = node.get_meta("card")
+	var canopy := int(node.get_meta("canopy_count"))
+	var total := node.multimesh.instance_count
+	if lod != Foliage.FAR:
+		node.multimesh.visible_instance_count = _visible(lod, detail, canopy, total, density)
+	var far := _visible(Foliage.FAR, detail, canopy, total, density)
+	card.multimesh.visible_instance_count = far
+
+
+## Seconds a tile's plants take to dither between real models and cards.
+const CARD_BLEND_S := 0.4
+## Pairs mid-swap: [incoming, outgoing, progress 0..1].
+var _blends := {}
+
+
+## Advances the real <-> card swaps; outgoing nodes hide once fully faded.
+func step(dt: float) -> void:
+	for key in _blends.keys():
+		var blend: Array = _blends[key]
+		var incoming: MultiMeshInstance3D = blend[0]
+		var outgoing: MultiMeshInstance3D = blend[1]
+		if not is_instance_valid(incoming) or not is_instance_valid(outgoing):
+			_blends.erase(key)
+			continue
+		var t := minf(1.0, float(blend[2]) + dt / CARD_BLEND_S)
+		blend[2] = t
+		if t >= 1.0:
+			outgoing.visible = false
+			outgoing.set_instance_shader_parameter("card_fade", 1.0)
+			incoming.set_instance_shader_parameter("card_fade", 1.0)
+			_blends.erase(key)
+		else:
+			# Complementary dithers: the incoming draws where the outgoing no longer does.
+			incoming.set_instance_shader_parameter("card_fade", maxf(t, 0.000001))
+			outgoing.set_instance_shader_parameter("card_fade", minf(t - 1.0, -0.000001))
 
 
 ## Swaps every vegetation MultiMesh under a tile to another level of detail.
 ## Density below 1 draws only that fraction of the tile's thinned plants,
-## spread evenly over the tile by decode's record order.
+## spread evenly over the tile by decode's record order. Crossing to or
+## from the far level dithers between the real plants and their cards.
 func apply_lod(parent: Node3D, lod: int, detail: bool, density := 1.0) -> void:
 	for child in parent.get_children():
 		var node := child as MultiMeshInstance3D
 		if node == null or not node.has_meta(FOLIAGE_META):
 			continue
-		var instances := node.multimesh
-		if int(node.get_meta("lod")) != lod:
-			instances.mesh = _foliage.mesh(int(node.get_meta(FOLIAGE_META)), lod)
-			node.set_meta("lod", lod)
+		var old := int(node.get_meta("lod"))
+		if lod != Foliage.FAR and old != lod:
+			node.multimesh.mesh = _foliage.mesh(int(node.get_meta(FOLIAGE_META)), lod)
+		node.set_meta("lod", lod)
 		node.set_meta("density", density)
-		instances.visible_instance_count = _visible(lod, detail, int(node.get_meta("canopy_count")), instances.instance_count, density)
+		_show_level(node, lod, detail, density)
+		if (old == Foliage.FAR) == (lod == Foliage.FAR):
+			continue
+		var card: MultiMeshInstance3D = node.get_meta("card")
+		var incoming: MultiMeshInstance3D = card if lod == Foliage.FAR else node
+		var outgoing: MultiMeshInstance3D = node if lod == Foliage.FAR else card
+		var key := node.get_instance_id()
+		var t := 0.0
+		if _blends.has(key):
+			t = 1.0 - float(_blends[key][2])
+		_blends[key] = [incoming, outgoing, t]
+		incoming.visible = true
+		outgoing.visible = true
+		step(0.0)
 
 
 ## Vegetation triangles drawn under a tile at its current level of detail.
@@ -266,9 +343,16 @@ func foliage_triangles(parent: Node3D) -> int:
 		var node := child as MultiMeshInstance3D
 		if node == null or not node.has_meta(FOLIAGE_META):
 			continue
-		var instances := node.multimesh
-		var shown := instances.instance_count if instances.visible_instance_count < 0 else instances.visible_instance_count
-		total += shown * _foliage.triangles(int(node.get_meta(FOLIAGE_META)), int(node.get_meta("lod")))
+		var slot := int(node.get_meta(FOLIAGE_META))
+		# A real node keeps its mid model while it fades out to the cards.
+		var real_lod := mini(int(node.get_meta("lod")), Foliage.MID)
+		for pair in [[node, real_lod], [node.get_meta("card"), Foliage.FAR]]:
+			var shown_node: MultiMeshInstance3D = pair[0]
+			if not shown_node.visible:
+				continue
+			var instances := shown_node.multimesh
+			var shown := instances.instance_count if instances.visible_instance_count < 0 else instances.visible_instance_count
+			total += shown * _foliage.triangles(slot, pair[1])
 	return total
 
 
