@@ -7,3 +7,6 @@ TURF uses a clean-room asset architecture: it ships no third-party assets and lo
 **Status:** in active development, public specifically to invite contributions and forks.
 **Built with:** Godot / GDScript
 **License:** MIT
+
+**Downloads and mods:** [6mods](https://6mods.pages.dev) — free mods, we make our own content around here.
+**Discord:** https://discord.gg/TayRn3V6pf
