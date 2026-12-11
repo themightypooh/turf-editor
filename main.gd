@@ -6,7 +6,6 @@ const IslandMapView := preload("res://app/map3d_view.gd")
 var _home: HomeScreen
 var _editor: EditorUI
 var _map_view: Control
-var _area_win: AreaOpen
 
 
 func _ready() -> void:
@@ -17,6 +16,14 @@ func _ready() -> void:
 	call_deferred("_retitle")
 	RenderingServer.set_default_clear_color(UITheme.BG0)
 	get_tree().set_auto_accept_quit(false)
+	## The map build's tree step (MapBuild): TURF.exe --headless -- --turf-foliage <args>
+	if OS.get_cmdline_user_args().has("--turf-foliage"):
+		var trees: Object = load("res://app/foliage_build.gd").new()
+		trees.run()
+		var code: int = trees.exit_code
+		trees.free()
+		get_tree().quit(code)
+		return
 	var probe := _probe_arg()
 	if not probe.is_empty():
 		_run_probe(probe)
@@ -155,23 +162,12 @@ func _show_home() -> void:
 
 ## The whole island in 3D, in this window: its own loading screen covers it until the view is in.
 func _show_map() -> void:
-	## No 3D island on this PC (a fresh install has none: it is built from the player's game files):
-	## the 2D map picker, which ships in the exe, picks the area instead.
+	## No 3D island on this PC yet: it is built from the player's own game files (Home asks).
 	var island := preload("res://app/map3d.gd").data_root().path_join("island/manifest.json")
 	var manifest: Dictionary = RoomDoc.read_json(island, {}) if FileAccess.file_exists(island) else {}
 	if int(manifest.get("format_version", -1)) != 4:
-		if is_instance_valid(_area_win) and not _area_win.is_queued_for_deletion():
-			_area_win.show()
-			_area_win.grab_focus()
-			return
-		## Inside TURF's own window, not a separate one.
-		get_viewport().gui_embed_subwindows = true
-		_area_win = AreaOpen.new()
-		add_child(_area_win)
-		_area_win.picked.connect(_open_room)
-		var win := get_window().size
-		_area_win.size = Vector2i(mini(1280, win.x - 40), mini(880, win.y - 40))
-		_area_win.position = (win - _area_win.size) / 2
+		if _home:
+			_home.ask_build_map()
 		return
 	if _home:
 		_home.visible = false

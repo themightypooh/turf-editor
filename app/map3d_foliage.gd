@@ -1,5 +1,5 @@
 ## Vegetation for the island view: the real plant models from the player's
-## own game, baked by tools/map3d-foliage.gd into the local foliage.bin and
+## own game, baked by app/foliage_build.gd into the local foliage.bin and
 ## drawn as an untextured clay model: flat wood, flat species green, leaf
 ## outlines cut by a mask. Three levels of detail: every real leaf card close
 ## up, then fewer, larger cards on coarser wood.
@@ -270,7 +270,7 @@ func _load() -> void:
 	if packed.size() > 4:
 		raw = packed.slice(4).decompress(packed.decode_u32(0), FileAccess.COMPRESSION_ZSTD)
 	if raw.size() < 8 or raw.slice(0, 4).get_string_from_ascii() != "FLG2" or raw.decode_u32(4) != FORMS:
-		push_error("Vegetation proxies missing or out of date: run tools/map3d-foliage.gd (" + bin_path() + ")")
+		push_error("Vegetation proxies missing or out of date: run app/foliage_build.gd (" + bin_path() + ")")
 		for slot in FORMS:
 			_meshes.append([ArrayMesh.new(), ArrayMesh.new(), ArrayMesh.new()])
 			_cards.append(ArrayMesh.new())

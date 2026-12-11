@@ -1,7 +1,7 @@
 ## Builds the 3D map's vegetation from the real plant models.
 ##
-##   Godot --headless --path . --script res://tools/map3d-foliage.gd -- \
-##       <game-dir> <sixng.exe> <sixng-work> [--probe]
+##   Godot --headless --path . --script res://app/foliage_build.gd -- \
+##   or: TURF.exe --headless -- --turf-foliage <game-dir> <sixng.exe> <sixng-work> [--probe] [--src <dir>] [--out <foliage.bin>]
 ##
 ## Each species' model is extracted from the player's own game into
 ## build/map/foliage-src (the build cache). The real branches and leaf cards
@@ -42,16 +42,30 @@ func _initialize() -> void:
 	run.call_deferred()
 
 
+## The exit code, for TURF.exe's --turf-foliage (the packaged exe ignores --script and runs
+## this tree as a plain object from main.gd).
+var exit_code := -1
+
+
+func _quit(code: int) -> void:
+	exit_code = code
+	quit(code)
+
+
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
+	if args.size() > 0 and args[0] == "--turf-foliage":
+		args = args.slice(1)
 	if args.size() < 3:
 		printerr("Usage: -- <game-dir> <sixng.exe> <sixng-work> [--probe]")
-		quit(2)
+		_quit(2)
 		return
 	var probe := args.has("--probe")
-	var source := ProjectSettings.globalize_path(SOURCE)
+	## --src <dir> / --out <file>: TURF's in-app map build writes into the player's TURF folder.
+	var source := _flag(args, "--src", ProjectSettings.globalize_path(SOURCE))
+	var output := _flag(args, "--out", OUTPUT)
 	if not _extract(args[0], args[1], args[2], source):
-		quit(1)
+		_quit(1)
 		return
 	var out := PackedByteArray()
 	var started := Time.get_ticks_msec()
@@ -61,12 +75,12 @@ func run() -> void:
 		var model := _model_path(source, entry[2])
 		if model == "":
 			printerr("No model for ", entry[2])
-			quit(1)
+			_quit(1)
 			return
 		_simplify = SIMPLIFY_PALM if entry[0] == Foliage.KIND_PALM else SIMPLIFY
 		var parts := _read(model, probe)
 		if parts.is_empty():
-			quit(1)
+			_quit(1)
 			return
 		var built := _plant(parts)
 		var size: Vector2 = built[0]
@@ -81,15 +95,21 @@ func run() -> void:
 	var packed := PackedByteArray()
 	_u32(packed, out.size())
 	packed.append_array(out.compress(FileAccess.COMPRESSION_ZSTD))
-	var file := FileAccess.open(OUTPUT, FileAccess.WRITE)
+	DirAccess.make_dir_recursive_absolute(output.get_base_dir())
+	var file := FileAccess.open(output, FileAccess.WRITE)
 	file.store_buffer(packed)
 	file.close()
 	print("FOLIAGE %d species, %d leaf masks, %d bytes, %.1f s" % [Foliage.SPECIES.size(), _cells.size(),
 		packed.size(), (Time.get_ticks_msec() - started) / 1000.0])
-	quit(0)
+	_quit(0)
 
 
 # ---------------------------------------------------------- extraction ----
+
+func _flag(args: PackedStringArray, name: String, fallback: String) -> String:
+	var i := args.find(name)
+	return args[i + 1] if i >= 0 and i + 1 < args.size() else fallback
+
 
 func _model_path(source: String, name: String) -> String:
 	var root := source.path_join("models/levels")
